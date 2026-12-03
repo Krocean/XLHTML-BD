@@ -424,10 +424,10 @@ Public Function WvStart() As Boolean
     ' A browser profile of its own, never shared with the views Office itself opens (views that share a profile
     ' must be started the same way, or creating a view fails with 8007139F). XLHTML_WV2_DATA names another
     ' folder: the build tool's hidden Excel uses it, so that it never shares a profile with a visible one.
-    udf = Environ$("XLHTML_WV2_DATA")
+    udf = XhEnv("XLHTML_WV2_DATA")
     If Len(udf) = 0 Then
-        udf = Environ$("LOCALAPPDATA")
-        If Len(udf) = 0 Then udf = Environ$("TEMP")
+        udf = XhEnv("LOCALAPPDATA")
+        If Len(udf) = 0 Then udf = XhEnv("TEMP")
         udf = udf & "\xl-html\wv2"
     End If
     XhMakeDirs udf

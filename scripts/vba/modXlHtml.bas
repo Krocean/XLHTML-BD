@@ -114,6 +114,8 @@ Private Declare PtrSafe Function WriteFile Lib "kernel32" (ByVal hFile As LongPt
 Private Declare PtrSafe Function CloseHandle Lib "kernel32" (ByVal hObject As LongPtr) As Long
 Private Declare PtrSafe Function CreateDirectoryW Lib "kernel32" (ByVal lpPathName As LongPtr, ByVal lpSecurityAttributes As LongPtr) As Long
 Private Declare PtrSafe Function GetFileAttributesW Lib "kernel32" (ByVal lpFileName As LongPtr) As Long
+Private Declare PtrSafe Function DeleteFileW Lib "kernel32" (ByVal lpFileName As LongPtr) As Long
+Private Declare PtrSafe Function GetEnvironmentVariableW Lib "kernel32" (ByVal lpName As LongPtr, ByVal lpBuffer As LongPtr, ByVal nSize As Long) As Long
 Private Declare PtrSafe Function ShellExecuteW Lib "shell32" (ByVal hWnd As LongPtr, ByVal lpOperation As LongPtr, ByVal lpFile As LongPtr, ByVal lpParameters As LongPtr, ByVal lpDirectory As LongPtr, ByVal nShowCmd As Long) As LongPtr
 Private Declare PtrSafe Function UrlCreateFromPathW Lib "shlwapi" (ByVal pszPath As LongPtr, ByVal pszUrl As LongPtr, ByRef pcchUrl As Long, ByVal dwFlags As Long) As Long
 Private Declare PtrSafe Function GetForegroundWindow Lib "user32" () As LongPtr
@@ -692,11 +694,55 @@ Private Sub MakeDir(ByVal p As String)
     MkDir p
 End Sub
 
+Private Sub DeleteFile(ByVal p As String)
+    On Error Resume Next
+    Kill p
+End Sub
+
+Public Function XhEnv(ByVal name As String) As String
+    XhEnv = Environ$(name)
+End Function
+
 #Else
+
+' A path as the file functions of Windows take it. A long one (a file deep inside a page, below the folder of
+' the user) is refused in its plain form, whatever the settings of the PC; with this prefix it is taken.
+Private Function LongP(ByVal p As String) As String
+    If Len(p) < 240 Or Left$(p, 4) = "\\?\" Then
+        LongP = p
+    ElseIf Left$(p, 2) = "\\" Then
+        LongP = "\\?\UNC\" & Mid$(p, 3)
+    ElseIf Mid$(p, 2, 2) = ":\" Then
+        LongP = "\\?\" & p
+    Else
+        LongP = p
+    End If
+End Function
+
+' A variable of the environment. Environ$ of VBA gives it in the code page of Windows: the folder of a user
+' whose name has other letters comes back with "?" in their place, and nothing can be written there.
+Public Function XhEnv(ByVal name As String) As String
+    Dim buf As String, n As Long
+    On Error Resume Next
+    buf = String$(1024, vbNullChar)
+    n = GetEnvironmentVariableW(StrPtr(name), StrPtr(buf), 1024)
+    If n >= 1024 Then
+        buf = String$(n + 1, vbNullChar)
+        n = GetEnvironmentVariableW(StrPtr(name), StrPtr(buf), n + 1)
+    End If
+    If n > 0 And n < Len(buf) Then XhEnv = Left$(buf, n)
+End Function
+
+Private Sub DeleteFile(ByVal p As String)
+    On Error Resume Next
+    p = LongP(p)
+    DeleteFileW StrPtr(p)
+End Sub
 
 Public Function XhWriteBytes(ByVal path As String, ByRef b() As Byte, ByVal n As Long) As Boolean
     Dim h As LongPtr, wr As Long
     On Error GoTo Fail
+    path = LongP(path)
     ' write access, no sharing, always a new file, normal attributes
     h = CreateFileW(StrPtr(path), &H40000000, 0, 0, 2, &H80, 0)
     If h = 0 Or h = -1 Then Exit Function
@@ -711,11 +757,13 @@ End Function
 
 Public Function XhFileExists(ByVal p As String) As Boolean
     On Error Resume Next
+    p = LongP(p)
     XhFileExists = (GetFileAttributesW(StrPtr(p)) <> -1)
 End Function
 
 Private Sub MakeDir(ByVal p As String)
     On Error Resume Next
+    p = LongP(p)
     CreateDirectoryW StrPtr(p), 0
 End Sub
 
@@ -752,7 +800,7 @@ Private Function CanWrite(ByVal d As String) As Boolean
     b(0) = 49
     If XhWriteBytes(p, b, 1) Then
         CanWrite = True
-        Kill p
+        DeleteFile p
     End If
     Exit Function
 Fail:
@@ -773,7 +821,7 @@ Private Function CacheRoot() As String
         Exit Function
     End If
     On Error Resume Next
-    c(0) = NoEndSep(Environ$("XLHTML_CACHE"))
+    c(0) = NoEndSep(XhEnv("XLHTML_CACHE"))
 #If Mac Then
     ' 1. the temporary folder of Excel (the browser may read it, Excel may write it without asking)
     p = NoEndSep(Environ$("TMPDIR"))
@@ -786,9 +834,9 @@ Private Function CacheRoot() As String
     p = ThisWorkbook.path
     If Len(p) > 0 And InStr(1, p, "://", vbBinaryCompare) = 0 Then c(3) = p & "/xl-html-files"
 #Else
-    p = Environ$("LOCALAPPDATA")
+    p = XhEnv("LOCALAPPDATA")
     If Len(p) > 0 Then c(1) = p & "\xl-html\cache"
-    p = NoEndSep(Environ$("TEMP"))
+    p = NoEndSep(XhEnv("TEMP"))
     If Len(p) > 0 Then c(2) = p & "\xl-html"
 #End If
     For i = 0 To 4
@@ -1431,12 +1479,35 @@ Private Sub RemoveDirs(ByVal d As String, ByVal n As Long)
     RmDir d
 End Sub
 
+' True when the check below can say something about page n on this computer. It writes with the file
+' statements of VBA, as a Mac does. On Windows these take neither a name with letters outside the code page of
+' the PC nor a path of 260 characters or more (the page itself is written another way there: XhWriteBytes).
+Private Function VbaCanTry(ByVal d As String, ByVal n As Long, ByVal ws As Worksheet, ByVal last As Long) As Boolean
+#If Mac Then
+    VbaCanTry = True
+#Else
+    Dim r As Long, p As String
+    On Error GoTo Fail
+    For r = XH_FIRST_ROW To last
+        If CStr(ws.Cells(r, 1).Value) = "file" Then
+            If CLng(Val(CStr(ws.Cells(r, 2).Value))) = n Then
+                p = d & Sep() & CStr(ws.Cells(r, 3).Value)
+                If Len(p) > 258 Then Exit Function
+                If StrConv(StrConv(p, vbFromUnicode), vbUnicode) <> p Then Exit Function
+            End If
+        End If
+    Next r
+    VbaCanTry = True
+Fail:
+#End If
+End Function
+
 ' The page files are decoded and written with the file statements of VBA (the only way a Mac has) into a
 ' test folder, their sizes are compared with the list, and the test folder is removed again.
-' "OK ..." or "FAIL ...".
+' "OK ...", "FAIL ...", or "SKIP ..." when the check cannot be made on this PC (VbaCanTry).
 Public Function XlHtml_SelfTest() As String
     Dim i As Long, d As String, cnt As Long, total As Long, ws As Worksheet, last As Long, r As Long
-    Dim bad As String, p As String, want As Long, rel As String
+    Dim bad As String, p As String, want As Long, rel As String, skip As String
     On Error GoTo Fail
     If Not LoadData() Then
         XlHtml_SelfTest = "FAIL no pages"
@@ -1451,36 +1522,44 @@ Public Function XlHtml_SelfTest() As String
     For i = 1 To mCount
         If mHas(i) And mKind(i) <> "url" Then
             d = CacheRoot() & Sep() & "selftest_" & mHash(i)
-            cnt = ExtractTo(i, d, True)
-            If cnt < 1 Then
-                bad = bad & "page " & i & " not written; "
+            If Not VbaCanTry(d, i, ws, last) Then
+                skip = skip & "page " & i & "; "
             Else
-                total = total + cnt
-            End If
-            For r = XH_FIRST_ROW To last
-                If CStr(ws.Cells(r, 1).Value) = "file" Then
-                    If CLng(Val(CStr(ws.Cells(r, 2).Value))) = i Then
-                        rel = CStr(ws.Cells(r, 3).Value)
-                        p = d & Sep() & Replace(rel, "/", Sep())
-                        want = CLng(Val(CStr(ws.Cells(r, 4).Value)))
-                        If cnt >= 1 Then
-                            If Not VbaExists(p) Then
-                                bad = bad & "missing " & rel & "; "
-                            ElseIf FileLen(p) <> want Then
-                                bad = bad & "size of " & rel & " is " & FileLen(p) & ", not " & want & "; "
-                            End If
-                        End If
-                        KillQuiet p
-                    End If
+                cnt = ExtractTo(i, d, True)
+                If cnt < 1 Then
+                    bad = bad & "page " & i & " not written; "
+                Else
+                    total = total + cnt
                 End If
-            Next r
-            RemoveDirs d, i
+                For r = XH_FIRST_ROW To last
+                    If CStr(ws.Cells(r, 1).Value) = "file" Then
+                        If CLng(Val(CStr(ws.Cells(r, 2).Value))) = i Then
+                            rel = CStr(ws.Cells(r, 3).Value)
+                            p = d & Sep() & Replace(rel, "/", Sep())
+                            want = CLng(Val(CStr(ws.Cells(r, 4).Value)))
+                            If cnt >= 1 Then
+                                If Not VbaExists(p) Then
+                                    bad = bad & "missing " & rel & "; "
+                                ElseIf FileLen(p) <> want Then
+                                    bad = bad & "size of " & rel & " is " & FileLen(p) & ", not " & want & "; "
+                                End If
+                            End If
+                            KillQuiet p
+                        End If
+                    End If
+                Next r
+                RemoveDirs d, i
+            End If
         End If
     Next i
+    If Len(skip) > 0 Then skip = "not checked on this PC (a path too long or with letters the file statements of VBA do not take on Windows): " & skip
     If Len(bad) > 0 Then
         XlHtml_SelfTest = "FAIL " & bad
+    ElseIf total = 0 And Len(skip) > 0 Then
+        XlHtml_SelfTest = "SKIP " & skip
     Else
         XlHtml_SelfTest = "OK " & total & " file(s) written with plain VBA and checked, folder " & CacheRoot()
+        If Len(skip) > 0 Then XlHtml_SelfTest = XlHtml_SelfTest & "; " & skip
     End If
     Exit Function
 Fail:

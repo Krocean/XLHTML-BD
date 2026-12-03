@@ -440,7 +440,9 @@ try {
     }
     if ($same) { Say (T 'liveOk') } else { Say (T 'liveShift' ($rect -split '\|')[0] $areaRect); $code = 3 }
   }
-  if ($self.StartsWith('OK')) { Say (T 'macOk' $self.Substring(3)) } elseif ($self -notmatch 'no pages') { Say (T 'macFail' $self); $code = 3 }
+  if ($self.StartsWith('OK')) { Say (T 'macOk' $self.Substring(3)) }
+  elseif ($self.StartsWith('SKIP')) { Say (T 'macSkip' $self.Substring(5)) }
+  elseif ($self -notmatch 'no pages') { Say (T 'macFail' $self); $code = 3 }
   foreach ($line in ($status2 -split "`n")) { if ($line -match '^page (\d+):.*err=\[(.+)\]\s*$') { Say (T 'pageErr' $Matches[1] $Matches[2].Trim(' |')) } }
   Say (T 'notes')
   foreach ($p in $new) {
@@ -450,6 +452,10 @@ try {
     if ($b.Missing.Count -gt 0) { Say (T 'noteMissing' $p.N $b.Missing.Count $b.Missing[0]) }
     if ($b.Outside.Count -gt 0) { Say (T 'noteOutside' $p.N $b.Outside.Count $b.Outside[0]) }
     if ($b.NonAscii.Count -gt 0) { Say (T 'noteNonAscii' $p.N $b.NonAscii.Count $b.NonAscii[0]) }
+    # The files of a page are written below the folder of the person who opens the workbook (about 80
+    # characters); the page engine does not read a file whose whole path has 260 characters or more.
+    $long = @($b.Files | Where-Object { $_.Rel.Length -gt 170 } | Sort-Object { - $_.Rel.Length })
+    if ($long.Count -gt 0) { Say (T 'noteLong' $p.N $long.Count $long[0].Rel.Length) }
     if ($b.NeedsServer) { Say (T 'noteServer' $p.N) }
     if ($b.Cells -or $p.Keys -gt 0) { Say (T 'noteCells' $p.N $p.Keys) }
   }
