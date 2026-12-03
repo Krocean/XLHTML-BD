@@ -148,12 +148,27 @@ function New-XlAnchor([string]$Path) {
 function Stop-Xl {
   $pids = Get-XlPids
   if ($pids.Count -eq 0) { return 'not running' }
+  # Excel does not end while the script still holds one of its objects - a workbook, a sheet, a window - in a
+  # variable: it sat out the eight seconds below and was ended by force, at the end of every build. The only
+  # COM objects these scripts ever hold are those of the hidden Excel, and that Excel is going: all of them
+  # are let go first, wherever a variable (or a table in a variable) holds one.
+  foreach ($v in @(Get-Variable -ErrorAction SilentlyContinue)) {
+    $o = $v.Value
+    $held = @()
+    if ($o -is [__ComObject]) { $held = , $o }
+    elseif ($o -is [Collections.IDictionary]) { $held = @($o.Values | Where-Object { $_ -is [__ComObject] }) }
+    foreach ($h in $held) { try { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($h) } catch {} }
+  }
+  $o = $null; $held = $null; $h = $null; $v = $null
   try {
     $app = Get-XlApp
     $app.DisplayAlerts = $false
-    for ($i = $app.Workbooks.Count; $i -ge 1; $i--) { try { $w = $app.Workbooks.Item($i); $w.Saved = $true; $w.Close($false) } catch {} }
+    for ($i = $app.Workbooks.Count; $i -ge 1; $i--) {
+      try { $w = $app.Workbooks.Item($i); $w.Saved = $true; $w.Close($false); [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($w) } catch {}
+    }
+    $w = $null
     $app.Quit()
-    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($app)
+    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($app)
   } catch {}
   $app = $null
   [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
