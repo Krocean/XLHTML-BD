@@ -2,7 +2,12 @@
 # refers to (style sheets, scripts, pictures, fonts, data). Plain ASCII on purpose (see xl_core.ps1).
 
 $script:XlTextExt = @('.html', '.htm', '.css', '.js', '.mjs', '.svg')
-$script:XlAssetRx = 'json|geojson|csv|tsv|txt|xml|md|yaml|yml|png|jpe?g|gif|svg|webp|avif|ico|bmp|mp4|webm|mov|mp3|wav|ogg|m4a|woff2?|ttf|otf|eot|js|mjs|css|html?|wasm|glb|gltf|bin|pdf|map'
+# The kinds of files a name in script text is taken for. A page given as one HTML file: what its scripts load
+# by name travels along only when the name ends like one of these (a page given as a folder travels whole).
+$script:XlAssetRx = 'json|jsonl|ndjson|geojson|topojson|webmanifest|csv|tsv|txt|xml|md|yaml|yml|vtt|srt|' +
+  'png|apng|jpe?g|jfif|gif|svg|webp|avif|ico|cur|bmp|tiff?|mp4|m4v|webm|ogv|mov|mp3|wav|ogg|oga|opus|flac|aac|m4a|' +
+  'woff2?|ttf|otf|eot|js|mjs|cjs|css|html?|wasm|glb|gltf|obj|mtl|stl|ply|hdr|ktx2?|basis|glsl|frag|vert|wgsl|' +
+  'bin|dat|data|pdf|map|zip|gz'
 $script:XlBridgeFile = Join-Path (Split-Path -Parent $PSScriptRoot) 'js\xl-bridge.js'
 $script:XlBridgeTags = '<script src="xl-snapshot.js"></script><script src="xl-bridge.js"></script>'
 

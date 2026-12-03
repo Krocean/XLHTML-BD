@@ -66,6 +66,9 @@ function Invoke-Retry([scriptblock]$Action, [int]$Times = 5, [int]$DelayMs = 500
 function Resolve-UserPath([string]$Path, [string]$BaseDir) {
   if (-not $Path) { return $null }
   $p = $Path.Trim().Trim('"')
+  # the long form of a path (\\?\C:\...), as some programs hand it on: the plain form means the same, and the
+  # commands of PowerShell work with the plain form only (in the long form, files next to the page were not found)
+  if ($p.StartsWith('\\?\UNC\')) { $p = '\\' + $p.Substring(8) } elseif ($p.StartsWith('\\?\')) { $p = $p.Substring(4) }
   if ([IO.Path]::IsPathRooted($p)) { return [IO.Path]::GetFullPath($p) }
   return [IO.Path]::GetFullPath((Join-Path $BaseDir $p))
 }
