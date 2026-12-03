@@ -61,6 +61,30 @@ function Get-UniqueSheetName($wb, [string]$Base) {
   while ($names -contains $n) { $i++; $n = "$Base $i" }
   return $n
 }
+# Cuts a long text into pieces for the cells of the data sheet. A piece is at most $Max characters and its length
+# is a multiple of $Step (4 for base64: every piece can be decoded on its own).
+# Excel does not take a text of more than 8191 characters that starts like a formula (+ = - @), not even in a cell
+# formatted as text: it answers "insufficient memory". One piece in 64 of a base64 text starts with "+", so a file
+# of some megabytes hardly ever got in. A piece therefore ends a little earlier when the next one would start
+# with such a character, and a piece that has to start with one stays short.
+function Split-CellText([string]$s, [int]$Max, [int]$Step) {
+  $list = New-Object 'Collections.Generic.List[string]'
+  $bad = '+=-@'
+  $pos = 0
+  while ($pos -lt $s.Length) {
+    $lim = $Max
+    if ($bad.IndexOf($s[$pos]) -ge 0) { $lim = [Math]::Min($Max, 8000) }
+    $len = [Math]::Min($lim, $s.Length - $pos)
+    if (($pos + $len) -lt $s.Length) {
+      $try = $len
+      for ($i = 0; $i -lt 64 -and $try -gt $Step -and $bad.IndexOf($s[$pos + $try]) -ge 0; $i++) { $try -= $Step }
+      if ($bad.IndexOf($s[$pos + $try]) -lt 0) { $len = $try }
+    }
+    $list.Add($s.Substring($pos, $len))
+    $pos += $len
+  }
+  return , $list
+}
 # Writes the rows of a page to the data sheet; returns the row of its "page" record.
 function Add-PageRows($ds, [int]$n, $b, [string]$meta) {
   $r = (Get-LastRow $ds) + 1
@@ -73,18 +97,15 @@ function Add-PageRows($ds, [int]$n, $b, [string]$meta) {
   $ds.Cells.Item($r, 5).Value2 = [string]$b.Entry
   foreach ($f in $b.Files) {
     $r++
-    $b64 = [Convert]::ToBase64String($f.Bytes)
-    $chunks = [int][Math]::Ceiling($b64.Length / 32000.0)
+    $parts = Split-CellText ([Convert]::ToBase64String($f.Bytes)) 32000 4
+    $chunks = $parts.Count
     if ($chunks -gt 16000) { throw ('USER|' + (T 'tooBig' (Format-Size $f.Bytes.Length))) }
     $ds.Cells.Item($r, 1).Value2 = 'file'
     $ds.Cells.Item($r, 2).Value2 = [string]$n
     $ds.Cells.Item($r, 3).Value2 = [string]$f.Rel
     $ds.Cells.Item($r, 4).Value2 = [string]$f.Bytes.Length
     $ds.Cells.Item($r, 5).Value2 = [string]$chunks
-    for ($k = 0; $k -lt $chunks; $k++) {
-      $len = [Math]::Min(32000, $b64.Length - $k * 32000)
-      $ds.Cells.Item($r, 6 + $k).Value2 = $b64.Substring($k * 32000, $len)
-    }
+    for ($k = 0; $k -lt $chunks; $k++) { $ds.Cells.Item($r, 6 + $k).Value2 = $parts[$k] }
   }
   return $pageRow
 }
@@ -201,9 +222,8 @@ try {
   [void]$ds.Range($ds.Cells.Item(2, 1), $ds.Cells.Item(2, 60)).ClearContents()
   $ds.Cells.Item(2, 1).Value2 = 'asset'
   $ds.Cells.Item(2, 2).Value2 = 'bridge'
-  for ($k = 0; ($k * 30000) -lt $bridge.Length; $k++) {
-    $ds.Cells.Item(2, 3 + $k).Value2 = $bridge.Substring($k * 30000, [Math]::Min(30000, $bridge.Length - $k * 30000))
-  }
+  $parts = Split-CellText $bridge 30000 1
+  for ($k = 0; $k -lt $parts.Count; $k++) { $ds.Cells.Item(2, 3 + $k).Value2 = $parts[$k] }
 
   $homeSheet = $null       # the sheet pages go to when no cell names one
   $new = New-Object Collections.ArrayList
