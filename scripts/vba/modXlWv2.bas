@@ -404,6 +404,12 @@ Public Function WvStart() As Boolean
     End If
     If mEnvFailed Then Exit Function
     On Error GoTo Fail
+    ' (for the tests: what a PC without WebView2 does can be tried on a PC that has it)
+    If XhEnv("XLHTML_NO_ENGINE") = "1" Then
+        mWhy = "switched off (XLHTML_NO_ENGINE)"
+        mEnvFailed = True
+        Exit Function
+    End If
     If Not LoadLoader() Then
         mWhy = "the WebView2 loader was not found"
         mEnvFailed = True

@@ -13,7 +13,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Initialize-Console
 # a link of a page that leads elsewhere opens no browser window during the tests
 $env:XLHTML_NOOPEN = '1'
-# -Part single | multi | mac | book | cells runs only that part
+# -Part single | multi | mac | book | cells | compat runs only that part
 function Want([string]$Name) { return (-not $Part -or $Part -eq $Name) }
 $out = Join-Path (Get-XlRoot) 'test'
 $shots = Join-Path $out 'shots'
@@ -148,6 +148,8 @@ $book5 = Join-Path $out 't5-cells.xlsx'
 $t5 = Join-Path $out 't5-cells.xlsm'
 $t5w = Join-Path $out 't5-cells-work.xlsm'
 $t7 = Join-Path $out 't7-cells-keep.xlsm'
+$t8 = Join-Path $out 't8-compat.xlsm'
+$t9 = Join-Path $out 't9-deep.xlsm'
 try {
   if (-not $SkipBuild -and (Want 'cells')) {
     Say '== build: the page linked with cells'
@@ -647,6 +649,125 @@ try {
     $dom2 = Get-BrowserDom (Join-Path $bp 'index-old.html')
     Check 'in a browser the page follows the file with the values (a cell changed in Excel)' ($dom2 -match 'data-xl-sync="\d+"' -and $dom2 -match 'id="revenue"[^>]*>3,240,000') ([regex]::Match($dom2, 'id="revenue"[^>]*>[^<]*').Value)
   }
+
+  Say '== the page linked with cells on a Windows PC without the page engine (WebView2)'
+  # Such a PC is not at hand. The engine is switched off for this Excel (XLHTML_NO_ENGINE), and what is left is
+  # what such a PC does: the still picture stays on the sheet, a click opens the page in the browser, with the
+  # values of the cells. Not covered: a PC where the files of WebView2 are really missing.
+  $env:XLHTML_NO_ENGINE = '1'
+  try { $x = Open-Live $t5 } finally { $env:XLHTML_NO_ENGINE = $null }
+  $s = Wait-State $x 1 'no-engine' 15
+  Check 'no engine: the workbook opens and says so, without a message box' ($s -eq 'no-engine' -and (Get-XlDialogs).Count -eq 0) ($s + ' ' + ((Get-XlDialogs) -join ' / '))
+  $ws = $x.Wb.Worksheets.Item(1)
+  $shp = $null; try { $shp = $ws.Shapes.Item('htmlArea1') } catch {}
+  Check 'no engine: the still picture of the page is on the sheet' ($shp -and [int]$shp.Visible -ne 0 -and $shp.Width -gt 100)
+  $entry = [string](M $x 'XlHtml_Export' @(1))
+  $snap = ''; if ($entry) { $snap = Join-Path ([IO.Path]::GetDirectoryName($entry)) 'xl-snapshot.js' }
+  Check 'no engine: the page is written for the browser, with the values of the cells' ($entry -and (Test-Path -LiteralPath $entry) -and (Read-Quiet $snap) -match ($kRev + ':"1\\u001F1\\u001Es1,620,000')) $entry
+  $ws.Range('B3').Formula = '300'
+  Check 'no engine: a changed cell reaches the page that is open in the browser' (Wait-For { (Read-Quiet $snap) -match ($kRev + ':"1\\u001F1\\u001Es3,240,000') } 4000)
+  $x.Wb.Saved = $true; $x.Wb.Close($false)
+  Stop-XlWatch
+  Check 'no message box appeared (no engine)' ((Get-XlDialogs).Count -eq 0) ((Get-XlDialogs) -join ' / ')
+  [void](Stop-Xl)
+  }
+
+  if (Want 'compat') {
+  Say '== a page as they are written today, given as one HTML file, in folders with other letters'
+  # letters of three scripts: no code page of Windows has them all
+  $odd = '' + [char]0xD55C + [char]0xAE00 + ' ' + [char]0x0E17 + [char]0x0E14 + ' ' + [char]0x05D0 + [char]0x05D1
+  $cdir = Join-Path $out ('compat ' + [char]0xD3F4 + [char]0xB354)
+  $cache = Join-Path $out ('compat-cache ' + $odd)
+  foreach ($d in $cdir, $cache) { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force } }
+  Copy-Item -LiteralPath (Join-Path $root 'tests\pages\compat') -Destination $cdir -Recurse
+  # Two files that could not be put into a workbook: a file travels as text (base64) in pieces, one piece a
+  # cell, and Excel refuses a long text in a cell when it starts with "+". Here: a file whose text has "+" at
+  # its start and where the pieces used to begin, and one that is "+" all through.
+  $rng = New-Object Random 7
+  $big = New-Object byte[] 150000; $rng.NextBytes($big)
+  foreach ($i in 0, 24000, 48000, 72000, 96000) { $big[$i] = 0xF8 }
+  $all = New-Object byte[] 30000
+  for ($i = 0; $i -lt $all.Length; $i += 3) { $all[$i] = 0xFB; $all[$i + 1] = 0xEF; $all[$i + 2] = 0xBE }
+  [IO.File]::WriteAllBytes((Join-Path $cdir 'data\big-plus.bin'), $big)
+  [IO.File]::WriteAllBytes((Join-Path $cdir 'data\all-plus.bin'), $all)
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $want = @{ 'data/big-plus.bin' = (-join ($sha.ComputeHash($big) | ForEach-Object { $_.ToString('x2') })); 'data/all-plus.bin' = (-join ($sha.ComputeHash($all) | ForEach-Object { $_.ToString('x2') })) }
+  # The files of the pages go to a folder with letters outside the code page, as the folder of a user with such
+  # a name is - for the build (it runs the page) and for the opening.
+  $env:XLHTML_CACHE = $cache
+  try {
+    if (-not ($SkipBuild -and (Test-Path -LiteralPath $t8))) {
+      if (Test-Path -LiteralPath $t8) { Remove-Item -LiteralPath $t8 -Force }
+      $r = Build @((Join-Path $cdir 'index.html'), '-Out', $t8)
+      Check 'builds, with files whose text has pieces that start with "+"' ($r.Code -eq 0 -and (Test-Path -LiteralPath $t8)) $r.Text
+      Check 'the build says that the Mac way of writing could not be tried in such a folder (and does not call it a failure)' ($r.Text -match 'not checked on this PC' -or $r.Text -match 'written with plain VBA') $r.Text
+    }
+    $x = Open-Live $t8
+    $s = Wait-State $x 1
+    $made = @(Get-ChildItem -LiteralPath $cache -Directory -Filter 'xlhtml_*' -ErrorAction SilentlyContinue)
+    Check 'runs; its files are in the folder with the other letters' ($s -eq 'LIVE' -and $made.Count -ge 1 -and (Test-Path -LiteralPath (Join-Path $made[0].FullName 'index.html'))) "$s, folders: $($made.Count)"
+    [void](Wait-For { (Ev $x 'String(!!(window.__r&&window.__r.finished))') -match 'true' } 12000)
+    $j = (Ev $x 'JSON.stringify(window.__r||null)') -replace '\\"', '"'
+    Check 'a module script: import, import() and new syntax' ($j -match '"module":true' -and $j -match '"dynamicImport":true') $j
+    Check 'fetch: a JSON file, a file named through import.meta.url' ($j -match '"fetchJson":true' -and $j -match '"fetchBin":4096') $j
+    Check 'a file only a script names, of a kind that used to be left behind (.vtt)' ($j -match '"fetchVtt":true') $j
+    Check 'a worker runs' ($j -match '"worker":true') $j
+    Check 'a style sheet with @import; pictures with a space and with Korean letters in their names' ($j -match '"css":true' -and $j -match '"imgSpace":true' -and $j -match '"imgKorean":true') $j
+    Check 'the page counts as a secure one (https) and has the cells' ($j -match '"secure":true' -and $j -match '"xlLive":true') $j
+    $n1 = 0; if ($j -match '"localStorage":(\d+)') { $n1 = [int]$Matches[1] }
+    foreach ($f in 'data/big-plus.bin', 'data/all-plus.bin') {
+      [void](Ev $x ('window.__sha("' + $f + '")'))
+      [void](Wait-For { (Ev $x 'window.__shaOut') -match '[0-9a-f]{64}|ERR' } 8000)
+      $got = (Ev $x 'window.__shaOut').Trim('"')
+      Check "the file $f arrives in the page as it was" ($got -eq $want[$f]) $got
+    }
+    $self = [string](M $x 'XlHtml_SelfTest')
+    Check 'the check of the Mac way: no false alarm in a folder the file statements of VBA cannot use' (-not $self.StartsWith('FAIL')) $self
+    $x.Wb.Saved = $true; $x.Wb.Close($false)
+    Stop-XlWatch
+    Check 'no message box appeared (compat)' ((Get-XlDialogs).Count -eq 0) ((Get-XlDialogs) -join ' / ')
+    [void](Stop-Xl)
+    $x = Open-Live $t8
+    [void](Wait-State $x 1)
+    [void](Wait-For { (Ev $x 'String(!!(window.__r&&window.__r.finished))') -match 'true' } 12000)
+    $j = (Ev $x 'JSON.stringify(window.__r||null)') -replace '\\"', '"'
+    $n2 = 0; if ($j -match '"localStorage":(\d+)') { $n2 = [int]$Matches[1] }
+    Check 'what the page kept (localStorage) is there the next time the workbook is opened' ($n1 -ge 1 -and $n2 -eq $n1 + 1) "$n1 -> $n2"
+    $x.Wb.Saved = $true; $x.Wb.Close($false)
+    Stop-XlWatch; [void](Stop-Xl)
+  } finally { $env:XLHTML_CACHE = $null }
+
+  Say '== a page with a file deep inside it, its folder given in the long form of a path'
+  $seg = 'a-rather-long-folder-name-0123456789-0123456789-0123456789'
+  $ddir = Join-Path $out 'deep'
+  $dcache = Join-Path $out 'deep-cache'
+  foreach ($d in $ddir, $dcache) { if (Test-Path -LiteralPath $d) { [IO.Directory]::Delete('\\?\' + $d, $true) } }
+  $deepRel = "$seg/$seg/$seg/$seg/pic.svg"
+  $deepDir = $ddir + '\' + (($seg, $seg, $seg, $seg) -join '\')
+  $svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#2f6bff"/></svg>'
+  [void][IO.Directory]::CreateDirectory('\\?\' + $deepDir)
+  [IO.File]::WriteAllText('\\?\' + $deepDir + '\pic.svg', $svg)
+  [IO.File]::WriteAllText((Join-Path $ddir 'near.svg'), $svg)
+  [IO.File]::WriteAllText((Join-Path $ddir 'index.html'), ('<!doctype html><meta charset="utf-8"><title>deep</title><body><img id="a" src="near.svg"><img id="b" src="' + $deepRel + '">' +
+    '<script>window.__r="";var a=document.getElementById("a");function f(){window.__r="near "+(a.naturalWidth>0)}if(a.complete){f()}else{a.onload=f;a.onerror=f}</script>'))
+  if (-not ($SkipBuild -and (Test-Path -LiteralPath $t9))) {
+    if (Test-Path -LiteralPath $t9) { Remove-Item -LiteralPath $t9 -Force }
+    # \\?\C:\... is how some programs hand a path on
+    $r = Build @(('\\?\' + $ddir), '-Out', $t9)
+    Check 'builds from a path given in the long form' ($r.Code -eq 0 -and (Test-Path -LiteralPath $t9)) $r.Text
+    Check 'the build tells that a path inside the page is long' ($r.Text -match '260') $r.Text
+  }
+  # a folder of its own for the page files: they are written anew, and it is plain where
+  $env:XLHTML_CACHE = $dcache
+  try { $x = Open-Live $t9 } finally { $env:XLHTML_CACHE = $null }
+  $s = Wait-State $x 1
+  Check 'the page runs (one file too deep used to stop the whole page)' ($s -eq 'LIVE') $s
+  Check 'its other files load' (Wait-For { (Ev $x 'window.__r') -match 'near true' } 6000) (Ev $x 'window.__r')
+  $made = @(Get-ChildItem -LiteralPath $dcache -Directory -Filter 'xlhtml_*' -ErrorAction SilentlyContinue)
+  $deepFull = ''; if ($made.Count -ge 1) { $deepFull = '\\?\' + $made[0].FullName + '\' + $deepRel.Replace('/', '\') }
+  Check 'the deep file was taken along and is written on this PC, under a path of 260 characters or more' ($deepFull.Length -ge 264 -and [IO.File]::Exists($deepFull)) ("length " + $deepFull.Length)
+  $x.Wb.Saved = $true; $x.Wb.Close($false)
+  Stop-XlWatch; [void](Stop-Xl)
   }
 
   if (Want 'book') {
