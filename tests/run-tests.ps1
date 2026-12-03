@@ -101,12 +101,15 @@ function New-MacBin {
 function Get-BrowserDom([string]$File) {
   $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
   if (-not $edge) { return '' }
-  # a file of its own each time: the Edge of the call before may still hold its file for a moment
+  # a file and a browser profile of its own each time: the Edge of the call before may still hold its file and
+  # its profile for a moment (a second Edge on a profile that is held ends at once, with nothing written)
   $script:DomNo++
   Get-ChildItem -LiteralPath $out -Filter 'edge-dom*.txt' -ErrorAction SilentlyContinue | ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch {} }
+  Get-ChildItem -LiteralPath $out -Directory -Filter 'edge-headless*' -ErrorAction SilentlyContinue | ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop } catch {} }
   $o = Join-Path $out ("edge-dom-{0}-{1}.txt" -f $PID, $script:DomNo)
+  $prof = Join-Path $out ("edge-headless-{0}-{1}" -f $PID, $script:DomNo)
   $url = 'file:///' + ($File -replace '\\', '/')
-  $a = @('--headless=new', '--disable-gpu', '--no-first-run', ('--user-data-dir="' + (Join-Path $out 'edge-headless') + '"'), '--virtual-time-budget=4500', '--dump-dom', ('"' + $url + '"'))
+  $a = @('--headless=new', '--disable-gpu', '--no-first-run', ('--user-data-dir="' + $prof + '"'), '--virtual-time-budget=4500', '--dump-dom', ('"' + $url + '"'))
   $p = Start-Process -FilePath $edge -ArgumentList $a -RedirectStandardOutput $o -RedirectStandardError (Join-Path $out 'edge-err.txt') -PassThru -WindowStyle Hidden
   # Edge hands the work to other processes of its own: the page is there when the file ends with the document
   $sw = [Diagnostics.Stopwatch]::StartNew(); $text = ''
