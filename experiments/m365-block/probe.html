@@ -1,0 +1,89 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>XLHTML block test</title>
+<style>
+  /* the block may drop what is written on <html> and <body>: everything hangs on one element */
+  .xb { font: 15px/1.5 -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; color: #1c2434; background: #fff8d6; padding: 14px 18px; min-height: 100vh; box-sizing: border-box; }
+  .xb h1 { font-size: 21px; margin: 0 0 4px; }
+  .xb p { margin: 4px 0 8px; }
+  .xb pre { font: 12.5px/1.45 Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; margin: 6px 0 0; }
+  .xb button { font: inherit; padding: 4px 12px; margin-right: 6px; }
+  #xb-r { color: #0b4a8f; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="xb">
+  <h1>블록이 돌고 있습니다 &mdash; <span id="xb-tick">0</span>초</h1>
+  <p>이 노란 화면이 보이고 위 숫자가 1초마다 올라가면, 엑셀이 시트 안에서 이 페이지를 직접 돌리고 있는 것입니다.</p>
+  <p><button id="xb-b" type="button">눌러 보기: 0번</button><button id="xb-c" type="button">셀 읽기·쓰기 해 보기</button></p>
+  <pre id="xb-r"></pre>
+  <pre id="xb-o"></pre>
+</div>
+<script>
+(function () {
+  var out = [], n = 0, c = 0;
+  var o = document.getElementById("xb-o"), r = document.getElementById("xb-r");
+  function t(name, f) { try { out.push(name + ": " + f()); } catch (e) { out.push(name + ": 오류 - " + e.message); } }
+  function say(s) { r.textContent += s + "\n"; }
+
+  t("주소", function () { return location.href; });
+  t("브라우저", function () { return navigator.userAgent; });
+  t("Office.js", function () { return typeof Office === "undefined" ? "없음" : "있음"; });
+  t("Excel API", function () { return typeof Excel === "undefined" ? "없음" : "있음"; });
+  t("바깥 창", function () { return window.parent !== window ? "있음" : "없음"; });
+  t("바깥 창 주소", function () { return window.parent.location.href; });
+  t("webkit 통로", function () { return typeof (window.webkit && window.webkit.messageHandlers); });
+  t("chrome.webview", function () { return typeof (window.chrome && window.chrome.webview); });
+  t("화면", function () { return document.visibilityState + ", " + innerWidth + " x " + innerHeight + ", readyState " + document.readyState; });
+  t("localStorage", function () { localStorage.setItem("xlhtml-probe", "1"); return localStorage.getItem("xlhtml-probe") === "1" ? "쓸 수 있음" : "쓸 수 없음"; });
+  o.textContent = out.join("\n");
+
+  setInterval(function () { document.getElementById("xb-tick").textContent = String(++n); }, 1000);
+  document.getElementById("xb-b").onclick = function () { this.textContent = "눌러 보기: " + (++c) + "번"; };
+
+  // Cells: B2 is read, B6 is written. Only Office.js could do that from inside a block.
+  function cells() {
+    var done = false;
+    var timer = setTimeout(function () {
+      if (!done) { done = true; say("결과: Office 가 8초 안에 대답하지 않았습니다 -> 이 페이지는 셀에 닿을 수 없습니다"); }
+    }, 8000);
+    try {
+      Office.onReady(function (info) {
+        if (done) { return; }
+        done = true; clearTimeout(timer);
+        say("Office 준비됨: host=" + (info && info.host) + ", platform=" + (info && info.platform));
+        if (typeof Excel === "undefined" || !Excel.run) { say("결과: Excel API 가 없습니다 -> 이 페이지는 셀에 닿을 수 없습니다"); return; }
+        Excel.run(function (ctx) {
+          var sh = ctx.workbook.worksheets.getActiveWorksheet();
+          var a = sh.getRange("B2"); a.load("values");
+          return ctx.sync().then(function () {
+            say("읽기 성공: B2 = " + a.values[0][0]);
+            sh.getRange("B6").values = [["block " + new Date().toLocaleTimeString()]];
+            return ctx.sync();
+          }).then(function () {
+            say("쓰기 성공: 시트의 B6 칸을 보세요");
+            say("결과: 블록 안의 페이지가 셀을 읽고 쓸 수 있습니다");
+          });
+        }).catch(function (e) { say("결과: 셀 읽기·쓰기 실패 -> " + ((e && e.message) || e)); });
+      });
+    } catch (e) { done = true; clearTimeout(timer); say("결과: Office.onReady 오류 -> " + e.message); }
+  }
+  document.getElementById("xb-c").onclick = function () {
+    r.textContent = "";
+    if (typeof Office !== "undefined") { say("Office.js 가 있습니다. 준비를 기다립니다..."); cells(); return; }
+    say("이 페이지에는 Office.js 가 없습니다. Microsoft 의 Office.js 를 불러 봅니다...");
+    var s = document.createElement("script");
+    s.src = "https://appsforoffice.microsoft.com/lib/1/hosted/office.js";
+    s.onload = function () {
+      if (typeof Office === "undefined") { say("결과: 불러왔지만 Office 가 없습니다 -> 이 페이지는 셀에 닿을 수 없습니다"); }
+      else { say("불러왔습니다. 준비를 기다립니다..."); cells(); }
+    };
+    s.onerror = function () { say("결과: Office.js 를 불러올 수 없습니다(막혀 있음) -> 이 페이지는 셀에 닿을 수 없습니다"); };
+    document.head.appendChild(s);
+  };
+})();
+</script>
+</body>
+</html>

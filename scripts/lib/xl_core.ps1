@@ -1,0 +1,320 @@
+# Dot-source. What the scripts of XLHTML-BD share: the separate, hidden Excel that does the work, the macro
+# project, the package (zip) changes, small helpers.
+#
+# The hidden Excel runs on its own Windows desktop, so nothing appears on screen and an Excel window the user
+# has open is never touched. (The technique and the two C# files are those of PPHTML-BD, MIT License.)
+#
+# All script files are plain ASCII on purpose: Windows PowerShell 5.1 reads a script file without a byte order
+# mark in the PC's legacy code page. Texts for people are in assets\strings.*.json (UTF-8).
+$script:XlDesk = 'XlHtmlDesk'
+$script:XlLib = $PSScriptRoot
+$script:XlScripts = Split-Path -Parent $script:XlLib
+$script:XlHome = Split-Path -Parent $script:XlScripts
+$script:Utf8NoBom = New-Object Text.UTF8Encoding($false)
+$script:XlWatch = $null
+Add-Type -AssemblyName System.Drawing, System.IO.Compression, System.IO.Compression.FileSystem
+if (-not ('DeskKit.Desk' -as [type])) { Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $script:XlScripts 'cs\DeskKit.cs'))) -ReferencedAssemblies System.Drawing }
+
+function Initialize-Console { try { [Console]::OutputEncoding = $script:Utf8NoBom } catch {} }
+function Say([string]$Text) { [Console]::Out.WriteLine($Text) }
+
+# ---- texts ------------------------------------------------------------------------------------------------
+function Initialize-XlText([string]$Lang) {
+  if (-not $Lang) {
+    # Korean when Windows shows Korean or the region of the PC is Korea (the display language alone is often English)
+    $Lang = 'en'
+    foreach ($c in [Globalization.CultureInfo]::CurrentUICulture, [Globalization.CultureInfo]::CurrentCulture, [Globalization.CultureInfo]::InstalledUICulture) {
+      if ($c.TwoLetterISOLanguageName -eq 'ko') { $Lang = 'ko' }
+    }
+    try { if ([Text.Encoding]::Default.CodePage -eq 949) { $Lang = 'ko' } } catch {}
+  }
+  $file = Join-Path $script:XlHome ("assets\strings.$Lang.json")
+  if (-not (Test-Path -LiteralPath $file)) { $file = Join-Path $script:XlHome 'assets\strings.en.json' }
+  $script:XlText = [IO.File]::ReadAllText($file, [Text.Encoding]::UTF8) | ConvertFrom-Json
+}
+function T([string]$Key) {
+  $s = $script:XlText.$Key
+  if (-not $s) { return $Key }
+  if ($args.Count -gt 0) { return ($s -f $args) }
+  return $s
+}
+
+# ---- folders and files ------------------------------------------------------------------------------------
+function Get-XlRoot {
+  $r = Join-Path $env:LOCALAPPDATA 'xl-html'
+  if (-not (Test-Path -LiteralPath $r)) { New-Item -ItemType Directory -Force $r | Out-Null }
+  return (Get-Item -LiteralPath $r).FullName
+}
+function Remove-XlOld([string]$Dir, [int]$Days) {
+  Get-ChildItem -LiteralPath $Dir -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$Days) } | ForEach-Object {
+    try { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop } catch {}
+  }
+}
+function New-XlWorkDir([string]$Kind) {
+  $root = Join-Path (Get-XlRoot) 'work'
+  if (-not (Test-Path -LiteralPath $root)) { New-Item -ItemType Directory -Force $root | Out-Null }
+  Remove-XlOld $root 3
+  $d = Join-Path $root ("{0}-{1}-{2}" -f $Kind, (Get-Date -Format 'yyyyMMdd-HHmmss'), ([Guid]::NewGuid().ToString('N').Substring(0, 4)))
+  New-Item -ItemType Directory -Force $d | Out-Null
+  return $d
+}
+function Invoke-Retry([scriptblock]$Action, [int]$Times = 5, [int]$DelayMs = 500) {
+  for ($i = 1; $i -le $Times; $i++) {
+    try { return (& $Action) } catch { if ($i -eq $Times) { throw }; Start-Sleep -Milliseconds $DelayMs }
+  }
+}
+function Resolve-UserPath([string]$Path, [string]$BaseDir) {
+  if (-not $Path) { return $null }
+  $p = $Path.Trim().Trim('"')
+  if ([IO.Path]::IsPathRooted($p)) { return [IO.Path]::GetFullPath($p) }
+  return [IO.Path]::GetFullPath((Join-Path $BaseDir $p))
+}
+# Reads a file the user points at. Security software on some PCs refuses script hosts access to files in
+# Desktop / Documents: the caller turns "ACCESS-DENIED|path" into a plain explanation.
+function Read-XlBytes([string]$Path) {
+  try { return (Invoke-Retry { [IO.File]::ReadAllBytes($Path) } 3 300) }
+  catch { throw ('ACCESS-DENIED|' + $Path) }
+}
+# Copies a finished file to where the user wants it. A file that is already there is kept as a backup first.
+# If the name is in use (the file is open in Excel), a numbered name is tried. Returns the path, or $null.
+function Copy-Deliver([string]$Source, [string]$Dest) {
+  $dir = Split-Path -Parent $Dest
+  try { if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null } } catch {}
+  $name = [IO.Path]::GetFileNameWithoutExtension($Dest)
+  $ext = [IO.Path]::GetExtension($Dest)
+  $script:XlBackup = $null
+  for ($i = 1; $i -le 4; $i++) {
+    $target = if ($i -eq 1) { $Dest } else { Join-Path $dir ("{0} ({1}){2}" -f $name, $i, $ext) }
+    try {
+      if (Test-Path -LiteralPath $target) {
+        $bdir = Join-Path (Get-XlRoot) 'backup'
+        if (-not (Test-Path -LiteralPath $bdir)) { New-Item -ItemType Directory -Force $bdir | Out-Null }
+        Remove-XlOld $bdir 14
+        $b = Join-Path $bdir ("{0}-{1}{2}" -f $name, (Get-Date -Format 'yyyyMMdd-HHmmss'), $ext)
+        [IO.File]::Copy($target, $b, $true)
+        $script:XlBackup = $b
+      }
+      [IO.File]::Copy($Source, $target, $true)
+      return $target
+    } catch {}
+  }
+  return $null
+}
+
+# ---- the hidden Excel -------------------------------------------------------------------------------------
+function Find-ExcelExe {
+  foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\excel.exe', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\excel.exe') {
+    try {
+      $p = (Get-ItemProperty -LiteralPath $k -ErrorAction Stop).'(default)'
+      if ($p) { $p = $p.Trim('"'); if (Test-Path -LiteralPath $p) { return $p } }
+    } catch {}
+  }
+  return $null
+}
+function Get-XlMains {
+  if (-not [DeskKit.Desk]::Exists($script:XlDesk)) { return @() }
+  return @([DeskKit.Desk]::Windows($script:XlDesk, 0) | Where-Object { $_.Class -eq 'XLMAIN' })
+}
+function Get-XlPids { return @(Get-XlMains | ForEach-Object { $_.Pid } | Select-Object -Unique) }
+# Application object of the hidden Excel (through its sheet window, so it can never be another Excel).
+function Get-XlApp {
+  foreach ($w in (Get-XlMains)) {
+    $x7 = [DeskKit.Desk]::FindDescendant($script:XlDesk, $w.Hwnd, 'EXCEL7', 0)
+    if ($x7 -ne [IntPtr]::Zero) { try { return ([DeskKit.Desk]::NativeOm($script:XlDesk, $x7)).Application } catch {} }
+  }
+  throw 'the hidden Excel is not reachable'
+}
+function Add-ZipText($Zip, [string]$Name, [string]$Text) {
+  $e = $Zip.CreateEntry($Name, [IO.Compression.CompressionLevel]::Optimal)
+  $s = $e.Open(); $b = $script:Utf8NoBom.GetBytes($Text); $s.Write($b, 0, $b.Length); $s.Dispose()
+}
+# The smallest workbook there is. The hidden Excel is started with it: an open workbook gives the instance a
+# sheet window, and that window is how the instance is reached.
+function New-XlAnchor([string]$Path) {
+  $fs = [IO.File]::Create($Path)
+  $zip = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Create)
+  try {
+    Add-ZipText $zip '[Content_Types].xml' '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'
+    Add-ZipText $zip '_rels/.rels' '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'
+    Add-ZipText $zip 'xl/workbook.xml' '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="xl-html" sheetId="1" r:id="rId1"/></sheets></workbook>'
+    Add-ZipText $zip 'xl/_rels/workbook.xml.rels' '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'
+    Add-ZipText $zip 'xl/worksheets/sheet1.xml' '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>'
+  } finally { $zip.Dispose(); $fs.Dispose() }
+}
+# Ends what is left on the hidden desktop. Only ever touches processes that own Excel windows there.
+function Stop-Xl {
+  $pids = Get-XlPids
+  if ($pids.Count -eq 0) { return 'not running' }
+  try {
+    $app = Get-XlApp
+    $app.DisplayAlerts = $false
+    for ($i = $app.Workbooks.Count; $i -ge 1; $i--) { try { $w = $app.Workbooks.Item($i); $w.Saved = $true; $w.Close($false) } catch {} }
+    $app.Quit()
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($app)
+  } catch {}
+  $app = $null
+  [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect()
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  while ($sw.Elapsed.TotalSeconds -lt 8 -and @($pids | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue }).Count -gt 0) { Start-Sleep -Milliseconds 300 }
+  $forced = $false
+  foreach ($p in $pids) { if (Get-Process -Id $p -ErrorAction SilentlyContinue) { try { Stop-Process -Id $p -Force -ErrorAction Stop; $forced = $true } catch {} } }
+  if ($forced) { return 'ended (forced)' }
+  return 'ended'
+}
+# Starts the hidden Excel and returns its Application object.
+function Start-Xl([int]$WaitSec = 90) {
+  [void](Stop-Xl)
+  $exe = Find-ExcelExe
+  if (-not $exe) { throw 'NO-EXCEL' }
+  $dir = Join-Path (Get-XlRoot) 'hd'
+  if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
+  # The page engine (WebView2) of the hidden Excel gets a browser profile of its own: it must never share one
+  # with an Excel the user has open (the code in the workbook reads this variable).
+  $env:XLHTML_WV2_DATA = Join-Path $dir 'wvdata'
+  $anchor = Join-Path $dir 'anchor.xlsx'
+  if (-not (Test-Path -LiteralPath $anchor)) { New-XlAnchor $anchor }
+  # /x = a process of its own, also when an Excel is already running
+  $newPid = [DeskKit.Desk]::Start($script:XlDesk, ('"{0}" /x "{1}"' -f $exe, $anchor), $dir)
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  $alive = $true
+  while ($sw.Elapsed.TotalSeconds -lt $WaitSec) {
+    Start-Sleep -Milliseconds 500
+    try {
+      $app = Get-XlApp
+      if ($app.Workbooks.Count -ge 1) { return $app }
+    } catch {}
+    $alive = [bool](Get-Process -Id $newPid -ErrorAction SilentlyContinue)
+    if (-not $alive) { break }
+    foreach ($w in [DeskKit.Desk]::Windows($script:XlDesk, $newPid)) {
+      if ($w.Visible -and ($w.Class -eq '#32770' -or $w.Class -eq 'NUIDialog')) { [void][DeskKit.Desk]::Close($script:XlDesk, $w.Hwnd) }
+    }
+  }
+  if ($alive) { try { Stop-Process -Id $newPid -Force -ErrorAction SilentlyContinue } catch {}; throw 'XL-TIMEOUT' }
+  throw 'XL-ENDED'
+}
+# While the build runs, message boxes of the hidden Excel (a macro error, a question) are written down and
+# closed, so that the build never waits for a click nobody can make.
+function Start-XlWatch {
+  $state = [hashtable]::Synchronized(@{ stop = $false; dialogs = (New-Object Collections.ArrayList) })
+  $ps = [PowerShell]::Create()
+  [void]$ps.AddScript({
+    param($desk, $state)
+    while (-not $state.stop) {
+      Start-Sleep -Milliseconds 300
+      try {
+        foreach ($w in [DeskKit.Desk]::Windows($desk, 0)) {
+          if ($w.Visible -and ($w.Class -eq '#32770' -or $w.Class -eq 'NUIDialog')) {
+            [void]$state.dialogs.Add(('[' + $w.Title + '] ' + $w.ChildText))
+            [void][DeskKit.Desk]::Close($desk, $w.Hwnd)
+          }
+        }
+      } catch {}
+    }
+  }).AddArgument($script:XlDesk).AddArgument($state)
+  $script:XlWatch = @{ ps = $ps; state = $state; handle = $ps.BeginInvoke() }
+}
+function Get-XlDialogs { if ($script:XlWatch) { return @($script:XlWatch.state.dialogs.ToArray()) }; return @() }
+function Stop-XlWatch {
+  if (-not $script:XlWatch) { return }
+  $script:XlWatch.state.stop = $true
+  try { [void]$script:XlWatch.ps.EndInvoke($script:XlWatch.handle) } catch {}
+  try { $script:XlWatch.ps.Dispose() } catch {}
+}
+# Runs a macro of a workbook open in the hidden Excel (works without access to the VBA project).
+function Invoke-XlMacro($App, $Wb, [string]$Name, [object[]]$MacroArgs = @()) {
+  $full = "'" + ([string]$Wb.Name).Replace("'", "''") + "'!" + $Name
+  $callArgs = New-Object Collections.Generic.List[object]
+  $callArgs.Add($full)
+  foreach ($a in $MacroArgs) { $callArgs.Add($a) }
+  try { return [string]($App.GetType().InvokeMember('Run', [Reflection.BindingFlags]::InvokeMethod, $null, $App, $callArgs.ToArray())) }
+  catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; return "RUN $Name FAILED: $($e.Message)" }
+}
+
+# ---- the macro project ------------------------------------------------------------------------------------
+# Writes the VBA project of XLHTML-BD (the text sources in scripts\vba) to a file. The project holds source
+# only; Excel compiles it when the workbook is opened. (Access to the VBA object model is normally blocked,
+# and nothing in this project changes a security setting, so the file format is written directly.)
+function New-XlVbaProject([string]$OutFile, [string]$SrcDir = '') {
+  if (-not ('OleKit.VbaProj' -as [type])) { Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $script:XlScripts 'cs\VbaKit.cs'))) }
+  $src = $SrcDir
+  if (-not $src) { $src = Join-Path $script:XlScripts 'vba' }
+  $mods = @('modXlHtml.bas', 'modXlWv2.bas', 'clsXlEvents.cls')
+  foreach ($m in $mods) {
+    $t = [IO.File]::ReadAllText((Join-Path $src $m))
+    foreach ($ch in $t.ToCharArray()) { if ([int]$ch -gt 127) { throw "VBA source $m contains a non-ASCII character" } }
+    foreach ($line in ($t -split "`n")) { if ($line.TrimEnd("`r").Length -gt 1000) { throw "VBA source $m has a line longer than 1000 characters" } }
+  }
+  $pf = $env:ProgramFiles
+  $refs = @(
+    ('VBA|*\G{000204EF-0000-0000-C000-000000000046}#4.2#9#' + $pf + '\Common Files\Microsoft Shared\VBA\VBA7.1\VBE7.DLL#Visual Basic For Applications'),
+    ('Excel|*\G{00020813-0000-0000-C000-000000000046}#1.9#0#' + $pf + '\Microsoft Office\root\Office16\EXCEL.EXE#Microsoft Excel 16.0 Object Library'),
+    'stdole|*\G{00020430-0000-0000-C000-000000000046}#2.0#0#C:\Windows\System32\stdole2.tlb#OLE Automation',
+    ('Office|*\G{2DF8D04C-5BFA-101B-BDE5-00AA0044DE52}#2.0#0#' + $pf + '\Common Files\Microsoft Shared\OFFICE16\MSO.DLL#Microsoft Office 16.0 Object Library')
+  )
+  # code page of the project = the one this Windows uses for programs without Unicode (Excel names its own
+  # modules in it); the sources themselves are ASCII and read the same in every code page
+  $cp = 1252; $lcid = 0x0409
+  try { $cp = [Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage; if ($cp -lt 874 -or $cp -gt 1258) { $cp = 1252 } } catch {}
+  if ($cp -eq 949) { $lcid = 0x0412 } elseif ($cp -eq 932) { $lcid = 0x0411 } elseif ($cp -eq 936) { $lcid = 0x0804 } elseif ($cp -eq 950) { $lcid = 0x0404 }
+  return [OleKit.VbaProj]::Build($OutFile, $src, [string[]]$mods, 'VBAProject', [string[]]$refs, $cp, [uint32]$lcid, [uint32]3, 0, 0, '')
+}
+
+# Adds the macro project to a macro-enabled workbook package (.xlsm). Works on a copy.
+function Add-VbaToXlPackage([string]$Base, [string]$Vba, [string]$Out) {
+  Invoke-Retry { [IO.File]::Copy($Base, $Out, $true) } | Out-Null
+  $fs = [IO.File]::Open($Out, 'Open', 'ReadWrite')
+  $zip = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Update)
+  $readEntry = {
+    param($name)
+    $e = $zip.GetEntry($name); if (-not $e) { return $null }
+    $sr = New-Object IO.StreamReader($e.Open(), [Text.Encoding]::UTF8); $t = $sr.ReadToEnd(); $sr.Dispose(); return $t
+  }
+  $writeEntry = {
+    param($name, [string]$text)
+    $e = $zip.GetEntry($name); if ($e) { $e.Delete() }
+    $e = $zip.CreateEntry($name, [IO.Compression.CompressionLevel]::Optimal)
+    $s = $e.Open(); $b = $script:Utf8NoBom.GetBytes($text); $s.Write($b, 0, $b.Length); $s.Dispose()
+  }
+  try {
+    $ct = & $readEntry '[Content_Types].xml'
+    if ($ct -notmatch 'sheet\.macroEnabled\.main\+xml') { throw 'the staged file is not a macro-enabled workbook' }
+    if ($ct -notmatch 'PartName="/xl/vbaProject\.bin"') {
+      $ct = $ct -replace '</Types>', '<Override PartName="/xl/vbaProject.bin" ContentType="application/vnd.ms-office.vbaProject"/></Types>'
+      & $writeEntry '[Content_Types].xml' $ct
+    }
+    $rels = & $readEntry 'xl/_rels/workbook.xml.rels'
+    if ($rels -notmatch 'relationships/vbaProject') {
+      $rels = $rels -replace '</Relationships>', '<Relationship Id="rIdXlHtmlVba" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="vbaProject.bin"/></Relationships>'
+      & $writeEntry 'xl/_rels/workbook.xml.rels' $rels
+    }
+    $target = 'xl/vbaProject.bin'
+    if ($rels -match 'relationships/vbaProject"\s+Target="([^"]+)"') { $target = 'xl/' + $Matches[1].TrimStart('/') }
+    $e = $zip.GetEntry($target); if ($e) { $e.Delete() }
+    $e = $zip.CreateEntry($target, [IO.Compression.CompressionLevel]::Optimal)
+    $s = $e.Open(); $b = [IO.File]::ReadAllBytes($Vba); $s.Write($b, 0, $b.Length); $s.Dispose()
+  } finally { $zip.Dispose(); $fs.Dispose() }
+}
+
+# "#rrggbb" -> the colour number Office uses
+function ConvertTo-OleColor([string]$Hex) {
+  $h = $Hex.TrimStart('#')
+  return [int]([Convert]::ToInt32($h.Substring(0, 2), 16) + 256 * [Convert]::ToInt32($h.Substring(2, 2), 16) + 65536 * [Convert]::ToInt32($h.Substring(4, 2), 16))
+}
+
+# A plain picture for a page whose real picture could not be taken (no page engine on the build PC).
+function New-XlPlaceholderPng([string]$Path, [int]$W, [int]$H, [string]$Title) {
+  $bmp = New-Object Drawing.Bitmap($W, $H)
+  $g = [Drawing.Graphics]::FromImage($bmp)
+  try {
+    $g.SmoothingMode = 'AntiAlias'; $g.TextRenderingHint = 'AntiAlias'
+    $g.Clear([Drawing.Color]::FromArgb(245, 247, 250))
+    $pen = New-Object Drawing.Pen([Drawing.Color]::FromArgb(203, 213, 225), 2)
+    $g.DrawRectangle($pen, 1, 1, $W - 3, $H - 3)
+    $f1 = New-Object Drawing.Font('Segoe UI', [single]([Math]::Max(14, $H / 14)), [Drawing.FontStyle]::Bold)
+    $f2 = New-Object Drawing.Font('Segoe UI', [single]([Math]::Max(9, $H / 30)))
+    $fmt = New-Object Drawing.StringFormat; $fmt.Alignment = 'Center'; $fmt.LineAlignment = 'Center'
+    $g.DrawString('HTML', $f1, [Drawing.Brushes]::SlateGray, (New-Object Drawing.RectangleF(0, 0, $W, [single]($H * 0.9))), $fmt)
+    $g.DrawString($Title, $f2, [Drawing.Brushes]::SlateGray, (New-Object Drawing.RectangleF(0, [single]($H * 0.2), $W, [single]($H * 0.9))), $fmt)
+  } finally { $g.Dispose() }
+  $bmp.Save($Path, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+}

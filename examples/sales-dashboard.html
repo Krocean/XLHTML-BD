@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>분기 매출 대시보드</title>
+<style>
+  :root { --bg:#0b1220; --panel:#131c2e; --line:#24304a; --text:#e6ecf7; --mute:#8a98b4; --accent:#5b9dff; --good:#3ddc97; --bad:#ff6b6b; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; margin:0; }
+  body { background:var(--bg); color:var(--text); font-family:"Pretendard","Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif; padding:22px 26px; display:flex; flex-direction:column; gap:16px; overflow:hidden; }
+  header { display:flex; align-items:center; justify-content:space-between; }
+  h1 { font-size:22px; margin:0; letter-spacing:-.3px; }
+  .sub { color:var(--mute); font-size:13px; margin-top:3px; }
+  .tabs { display:flex; gap:6px; background:var(--panel); border:1px solid var(--line); border-radius:999px; padding:4px; }
+  .tabs button { border:0; background:transparent; color:var(--mute); font:inherit; font-size:13px; padding:7px 16px; border-radius:999px; cursor:pointer; transition:.2s; }
+  .tabs button.on { background:var(--accent); color:#fff; }
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px 16px; transition:transform .2s, border-color .2s; }
+  .card:hover { transform:translateY(-3px); border-color:var(--accent); }
+  .card .k { color:var(--mute); font-size:12px; }
+  .card .v { font-size:26px; font-weight:700; margin-top:6px; font-variant-numeric:tabular-nums; }
+  .card .d { font-size:12px; margin-top:4px; }
+  .up { color:var(--good); } .down { color:var(--bad); }
+  .main { flex:1; display:grid; grid-template-columns:1.7fr 1fr; gap:14px; min-height:0; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px 16px; display:flex; flex-direction:column; min-height:0; }
+  .panel h2 { font-size:14px; margin:0 0 10px; color:var(--mute); font-weight:600; display:flex; justify-content:space-between; }
+  canvas { flex:1; width:100%; min-height:0; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); }
+  th { color:var(--mute); font-weight:500; }
+  td:last-child, th:last-child { text-align:right; font-variant-numeric:tabular-nums; }
+  tbody tr { cursor:pointer; transition:background .15s; }
+  tbody tr:hover { background:#1b2740; }
+  .bar { height:6px; border-radius:3px; background:#1f2b45; overflow:hidden; margin-top:5px; }
+  .bar i { display:block; height:100%; background:linear-gradient(90deg,var(--accent),var(--good)); width:0; transition:width .8s cubic-bezier(.2,.8,.2,1); }
+  .foot { display:flex; align-items:center; gap:12px; color:var(--mute); font-size:12px; }
+  input[type=range] { flex:1; accent-color:var(--accent); }
+  #clock { font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>분기 매출 대시보드</h1>
+      <div class="sub">엑셀 시트 위에서 그대로 움직이는 HTML 입니다 · 탭을 누르고, 표의 줄을 눌러 보세요</div>
+    </div>
+    <div class="tabs" id="tabs">
+      <button data-q="0" class="on">1분기</button><button data-q="1">2분기</button><button data-q="2">3분기</button><button data-q="3">4분기</button>
+    </div>
+  </header>
+
+  <section class="kpis">
+    <div class="card"><div class="k">매출</div><div class="v" id="k0">0</div><div class="d up" id="d0"></div></div>
+    <div class="card"><div class="k">신규 고객</div><div class="v" id="k1">0</div><div class="d up" id="d1"></div></div>
+    <div class="card"><div class="k">재구매율</div><div class="v" id="k2">0</div><div class="d up" id="d2"></div></div>
+    <div class="card"><div class="k">평균 주문액</div><div class="v" id="k3">0</div><div class="d down" id="d3"></div></div>
+  </section>
+
+  <section class="main">
+    <div class="panel">
+      <h2><span>주간 매출 추이 (억 원)</span><span id="pick">전체</span></h2>
+      <canvas id="chart"></canvas>
+    </div>
+    <div class="panel">
+      <h2><span>제품군별 매출</span><span>억 원</span></h2>
+      <table><thead><tr><th>제품군</th><th>매출</th></tr></thead><tbody id="rows"></tbody></table>
+    </div>
+  </section>
+
+  <div class="foot">
+    <span>성장 가정</span><input type="range" id="grow" min="-20" max="40" value="8"><span id="growv">+8%</span>
+    <span id="clock"></span>
+  </div>
+
+<script>
+(function () {
+  var names = ['클라우드', '협업 도구', '보안', 'AI 서비스', '컨설팅'];
+  var base = [
+    { kpi: [128.4, 412, 61.2, 31.1], d: [12.5, 8.1, 2.4, -1.3], parts: [42, 31, 22, 19, 14] },
+    { kpi: [141.9, 468, 63.0, 30.3], d: [10.5, 13.6, 1.8, -2.6], parts: [45, 34, 24, 25, 14] },
+    { kpi: [156.2, 503, 64.7, 31.0], d: [10.1, 7.5, 1.7, 2.3], parts: [48, 36, 25, 33, 14] },
+    { kpi: [173.8, 571, 66.9, 30.4], d: [11.3, 13.5, 2.2, -1.9], parts: [52, 38, 27, 42, 15] }
+  ];
+  var q = 0, pick = -1, grow = 8, anim = 0, from = [], to = [], t0 = 0;
+  var cv = document.getElementById('chart'), cx = cv.getContext('2d');
+  function fmt(i, v) { return i === 0 ? v.toFixed(1) + '억' : i === 1 ? Math.round(v).toLocaleString() + '명' : i === 2 ? v.toFixed(1) + '%' : v.toFixed(1) + '만'; }
+  function series() {
+    var b = base[q], total = pick < 0 ? b.kpi[0] : b.parts[pick], out = [], g = 1 + grow / 100;
+    for (var w = 0; w < 13; w++) {
+      var wave = Math.sin((w + q * 3 + (pick + 1) * 2) * 0.9) * 0.12 + Math.cos(w * 0.45 + pick) * 0.07;
+      out.push(total / 13 * (0.82 + w * 0.03 * g + wave));
+    }
+    return out;
+  }
+  function size() {
+    var r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+    cv.width = Math.max(10, Math.round(r.width * d)); cv.height = Math.max(10, Math.round(r.height * d));
+    cx.setTransform(d, 0, 0, d, 0, 0);
+    return r;
+  }
+  function draw(now) {
+    var k = Math.min(1, (now - t0) / 700), e = 1 - Math.pow(1 - k, 3), r = size(), W = r.width, H = r.height;
+    var vals = to.map(function (v, i) { return (from[i] === undefined ? 0 : from[i]) + (v - (from[i] === undefined ? 0 : from[i])) * e; });
+    var max = Math.max.apply(null, vals) * 1.18, padL = 34, padB = 22, padT = 8;
+    cx.clearRect(0, 0, W, H);
+    cx.font = '11px system-ui'; cx.fillStyle = '#8a98b4'; cx.strokeStyle = '#24304a'; cx.lineWidth = 1;
+    for (var g = 0; g <= 4; g++) {
+      var y = padT + (H - padT - padB) * g / 4;
+      cx.beginPath(); cx.moveTo(padL, y); cx.lineTo(W - 6, y); cx.stroke();
+      cx.fillText((max * (1 - g / 4)).toFixed(1), 2, y + 4);
+    }
+    var pts = vals.map(function (v, i) { return [padL + (W - padL - 12) * i / (vals.length - 1), padT + (H - padT - padB) * (1 - v / max)]; });
+    var grad = cx.createLinearGradient(0, padT, 0, H - padB); grad.addColorStop(0, 'rgba(91,157,255,.45)'); grad.addColorStop(1, 'rgba(91,157,255,0)');
+    cx.beginPath(); cx.moveTo(pts[0][0], H - padB);
+    pts.forEach(function (p) { cx.lineTo(p[0], p[1]); });
+    cx.lineTo(pts[pts.length - 1][0], H - padB); cx.closePath(); cx.fillStyle = grad; cx.fill();
+    cx.beginPath(); pts.forEach(function (p, i) { if (i) cx.lineTo(p[0], p[1]); else cx.moveTo(p[0], p[1]); });
+    cx.strokeStyle = '#5b9dff'; cx.lineWidth = 2.5; cx.lineJoin = 'round'; cx.stroke();
+    var pulse = 3.5 + Math.sin(now / 260) * 1.5, lastP = pts[pts.length - 1];
+    cx.beginPath(); cx.arc(lastP[0], lastP[1], pulse + 4, 0, 6.3); cx.fillStyle = 'rgba(61,220,151,.25)'; cx.fill();
+    cx.beginPath(); cx.arc(lastP[0], lastP[1], 4, 0, 6.3); cx.fillStyle = '#3ddc97'; cx.fill();
+    cx.fillStyle = '#8a98b4';
+    for (var i = 0; i < pts.length; i += 2) cx.fillText((i + 1) + '주', pts[i][0] - 8, H - 6);
+    if (k >= 1) from = to.slice();
+    anim = requestAnimationFrame(draw);
+  }
+  function count(el, i, target) {
+    var s = performance.now(), start = parseFloat(el.dataset.v || '0');
+    (function step(n) {
+      var k = Math.min(1, (n - s) / 600), v = start + (target - start) * (1 - Math.pow(1 - k, 3));
+      el.textContent = fmt(i, v);
+      if (k < 1) requestAnimationFrame(step); else el.dataset.v = target;
+    })(s);
+  }
+  function render() {
+    var b = base[q], g = 1 + grow / 100;
+    b.kpi.forEach(function (v, i) {
+      count(document.getElementById('k' + i), i, i < 2 ? v * (0.9 + g * 0.1) : v);
+      var d = document.getElementById('d' + i);
+      d.textContent = (b.d[i] >= 0 ? '▲ ' : '▼ ') + Math.abs(b.d[i]).toFixed(1) + '% 전 분기 대비';
+      d.className = 'd ' + (b.d[i] >= 0 ? 'up' : 'down');
+    });
+    var max = Math.max.apply(null, b.parts), rows = document.getElementById('rows');
+    rows.innerHTML = b.parts.map(function (v, i) {
+      return '<tr data-i="' + i + '"><td>' + names[i] + '<div class="bar"><i data-w="' + (v / max * 100) + '"></i></div></td><td>' + v.toFixed(1) + '</td></tr>';
+    }).join('');
+    requestAnimationFrame(function () { [].forEach.call(rows.querySelectorAll('i'), function (el) { el.style.width = el.dataset.w + '%'; }); });
+    document.getElementById('pick').textContent = pick < 0 ? '전체' : names[pick];
+    to = series(); t0 = performance.now();
+  }
+  document.getElementById('tabs').addEventListener('click', function (e) {
+    if (e.target.tagName !== 'BUTTON') return;
+    [].forEach.call(this.children, function (b) { b.classList.remove('on'); });
+    e.target.classList.add('on'); q = +e.target.dataset.q; render();
+  });
+  document.getElementById('rows').addEventListener('click', function (e) {
+    var tr = e.target.closest('tr'); if (!tr) return;
+    pick = (pick === +tr.dataset.i) ? -1 : +tr.dataset.i; render();
+  });
+  document.getElementById('grow').addEventListener('input', function () {
+    grow = +this.value; document.getElementById('growv').textContent = (grow >= 0 ? '+' : '') + grow + '%'; render();
+  });
+  setInterval(function () { document.getElementById('clock').textContent = new Date().toLocaleTimeString('ko-KR'); }, 500);
+  render(); anim = requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>

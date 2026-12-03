@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>여러 파일로 된 페이지</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header>
+    <img src="img/logo.svg" alt="" width="44" height="44">
+    <div>
+      <h1>여러 파일로 된 페이지</h1>
+      <p>HTML · CSS · JavaScript · 그림 · 데이터(JSON)가 따로 있는 페이지도 통째로 엑셀에 들어갑니다.</p>
+    </div>
+  </header>
+  <main>
+    <section>
+      <h2>팀별 진행률 <small id="src">불러오는 중…</small></h2>
+      <ul id="list"></ul>
+    </section>
+    <section class="note">
+      <h2>메모</h2>
+      <textarea id="memo" placeholder="여기에 바로 입력해 보세요"></textarea>
+      <button id="add">할 일 추가</button>
+      <ol id="todo"></ol>
+    </section>
+  </main>
+  <script src="js/app.js"></script>
+</body>
+</html>

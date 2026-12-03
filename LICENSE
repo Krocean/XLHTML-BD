@@ -1,0 +1,36 @@
+MIT License
+
+Copyright (c) 2026 XLHTML-BD contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+Parts of this software come from other projects:
+
+PPHTML-BD (https://github.com/Krocean/PPHTML-BD), MIT License,
+Copyright (c) 2026 Krocean and PPHTML-BD contributors.
+  - scripts/vba/modXlWv2.bas   the WebView2 host (adapted from PowerPoint to Excel)
+  - scripts/cs/DeskKit.cs      the hidden desktop the build tool runs Excel on
+  - scripts/cs/VbaKit.cs       writing a VBA project without the VBA object model
+  - the structure of the build tool and of the engine follows that project
+
+VBA-Web (https://github.com/VBA-tools/VBA-Web), MIT License,
+Copyright (c) Tim Hall.
+  - the way a shell command is run from VBA on a Mac (popen in libc), used in
+    scripts/vba/modXlHtml.bas
