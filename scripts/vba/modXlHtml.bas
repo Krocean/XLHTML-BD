@@ -177,9 +177,14 @@ Private mPgDirty() As Boolean           ' ... which pages
 Private mPushing As Boolean, mInWrite As Boolean, mRetry As Boolean
 Private mCalcPush As Boolean            ' the last passing-on was that of a calculation (XhChanged)
 Private mPollAt As Double, mFiltAt As Double, mPushAt As Double, mPushCost As Double
+' the look now and then at all watches, when it takes more than one beat of the timer: where it goes on, that
+' it is not through yet, and whether this round reads the large watches too
+Private mPollNext As Long, mPollMore As Boolean, mPollBig As Boolean
 ' large watches (more than XH_BIG cells) are read when the person pauses: since when one waits, when all of
 ' them were last looked at, what the last look at the filters cost
 Private Const XH_BIG As Long = 2000
+' the look now and then holds Excel this many milliseconds at a time, at most (the rest: the next beat)
+Private Const XH_SLICE As Double = 4#
 Private mHeldAt As Double, mBigPollAt As Double, mBigAt As Double, mBigCost As Double
 Private mFiltCost As Double, mFiltSpent As Double
 Private mFakeOn As Boolean, mFakeAgo As Double  ' for tests: the answer of InputAgo
@@ -3341,7 +3346,7 @@ End Sub
 Private Sub PushWatches(ByVal level As Long, Optional ByVal calcOnly As Boolean = False)
     Dim k As Long, n As Long, i As Long, t0 As Double, did As Boolean, onScreen() As Boolean
     Dim bigNow As Boolean, held As Boolean, quiet As Boolean, more As Boolean, big As Boolean
-    Dim tb As Double, bigSpent As Double, lvl As Long
+    Dim tb As Double, bigSpent As Double, lvl As Long, k0 As Long, cut As Boolean, part As Boolean
     On Error Resume Next
     If mPushing Or mWN = 0 Or Not mUp Then Exit Sub
     mPushing = True
@@ -3365,14 +3370,24 @@ Private Sub PushWatches(ByVal level As Long, Optional ByVal calcOnly As Boolean 
         ' a calculation: the change of a cell that caused it is told next (XhChanged), and that is the moment
         If calcOnly Then bigNow = False
     ElseIf level = 1 Then
-        If t0 - mBigPollAt > 15000# Or t0 < mBigPollAt Then
-            bigNow = True
-        ElseIf t0 - mBigPollAt > 4500# Then
-            bigNow = quiet
+        If mPollMore And mPollNext > 1 And mPollNext <= mWN Then
+            ' the round that was cut short goes on (see below)
+            part = True
+            bigNow = mPollBig
+        Else
+            mPollNext = 1
+            If t0 - mBigPollAt > 15000# Or t0 < mBigPollAt Then
+                bigNow = True
+            ElseIf t0 - mBigPollAt > 4500# Then
+                bigNow = quiet
+            End If
+            If bigNow Then mBigPollAt = t0
+            mPollBig = bigNow
         End If
-        If bigNow Then mBigPollAt = t0
     End If
-    For k = 1 To mWN
+    k0 = 1
+    If level = 1 Then k0 = mPollNext
+    For k = k0 To mWN
         n = mWPage(k)
         If onScreen(n) Then
             big = (mWCells(k) > XH_BIG)
@@ -3399,9 +3414,25 @@ Private Sub PushWatches(ByVal level As Long, Optional ByVal calcOnly As Boolean 
                 PushWatch k, lvl
                 If big Then bigSpent = bigSpent + (NowMs() - tb)
                 did = True
+                ' The look now and then at many cells does not hold Excel for the whole round (1000 single
+                ' cells: 24 ms, once a second, felt while scrolling): after a few milliseconds it stops and
+                ' goes on with the next beat of the timer (FeedPages).
+                If level = 1 And k < mWN Then
+                    If big Or (k And 7) = 0 Then
+                        If NowMs() - t0 > XH_SLICE Then
+                            cut = True
+                            mPollNext = k + 1
+                            Exit For
+                        End If
+                    End If
+                End If
             End If
         End If
     Next k
+    If level = 1 Then
+        mPollMore = cut
+        If Not cut Then mPollNext = 1
+    End If
     If bigSpent > 0 Then
         mBigCost = bigSpent
         mBigAt = NowMs()
@@ -3430,9 +3461,12 @@ Private Sub PushWatches(ByVal level As Long, Optional ByVal calcOnly As Boolean 
         If Not more Then mHeldAt = 0
     End If
     If did Then
-        mPushAt = NowMs()
-        ' (the large watches keep their own distance, see above)
-        mPushCost = mPushAt - t0 - bigSpent
+        ' (a round in parts is spread out already: it does not make a change of a cell wait)
+        If Not (cut Or part) Then
+            mPushAt = NowMs()
+            ' (the large watches keep their own distance, see above)
+            mPushCost = mPushAt - t0 - bigSpent
+        End If
         PfAdd 1, t0
     End If
     mCalcPush = (did And calcOnly)
@@ -3449,10 +3483,13 @@ Private Sub FeedPages()
     t = NowMs()
     If t - mPollAt > 1200# Or t < mPollAt Then
         mPollAt = t
-        mPollNo = (mPollNo + 1) And 1023
+        If Not mPollMore Then mPollNo = (mPollNo + 1) And 1023
         PushWatches 1
     ElseIf mDirty Then
         PushWatches 0
+    ElseIf mPollMore Then
+        ' the rest of a round that takes more than one beat
+        PushWatches 1
     ElseIf mFiltN > 0 Then
         If t - mFiltAt > 350# Or t < mFiltAt Then
             ' a look that takes long (a large list with many rows hidden) waits for a pause of the person, two
