@@ -1,0 +1,9 @@
+# Excel's lock files of open workbooks
+~$*
+*.bak
+*.tmp
+*.log
+Thumbs.db
+# local tool folders
+.claude/
+.playwright-mcp/

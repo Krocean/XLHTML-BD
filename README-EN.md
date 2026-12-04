@@ -1,0 +1,224 @@
+# XLHTML-BD
+
+[한국어](README.md) · **English**
+
+<h2>Live HTML on an Excel sheet.<br>Change a cell and the page follows; touch the page and the cell changes.</h2>
+
+[![release](https://img.shields.io/github/v/release/Krocean/XLHTML-BD?label=release)](https://github.com/Krocean/XLHTML-BD/releases)
+[![checks](https://github.com/Krocean/XLHTML-BD/actions/workflows/checks.yml/badge.svg)](https://github.com/Krocean/XLHTML-BD/actions/workflows/checks.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-D97757)](#3-claude-code-plugin)
+
+![A web page runs next to a table on an Excel sheet. Changing the quantity cell updates the numbers and bars of the page, moving a slider of the page changes the cell and the formula results, and buttons of the page call Excel's Goal Seek and add a row to the table](assets/demo.gif)
+
+<sub>A recording of the real Excel window (the example `examples\live-cells.xlsm`; `tests\make-demo.ps1` makes it again). The example is in Korean and its numbers are made up.</sub>
+
+XLHTML-BD puts HTML pages into an Excel workbook (`.xlsm`). There is no separate viewer: the page runs **in place on the sheet** and is linked both ways with the cells.
+Tell your coding agent (Claude Code, OpenAI Codex or Gemini CLI) "turn this table into a dashboard people can click, on the sheet" and you get an `.xlsm`. Without an agent, drop an HTML file on `html2xl.cmd`.
+
+- 🔁 **Cells → page**: change a cell and the page follows at once (formula results included).
+- 🎚️ **Page → cells**: sliders, inputs and buttons of the page change cells, and Excel recalculates its formulas.
+- 📊 **A table becomes a chart**: an Excel table is the table and chart of the page. It follows added rows and filters, and the page can add rows.
+- 🖱️ **Selection both ways**: the row selected in Excel lights up on the page, a row clicked on the page is selected in Excel. A button of the page can call Excel's Goal Seek.
+- 📦 **One file**: no server, no add-in, just an `.xlsm`. The person who receives it installs nothing.
+
+[한국어](README.md) · [Install](#install) · [Build it yourself](#build-it-yourself) · [Linking with cells](#linking-with-cells) · [Examples](#examples) · [Changelog](CHANGELOG.md)
+
+> **Sister project: [PPHTML-BD](https://github.com/Krocean/PPHTML-BD)** runs live web pages inside PowerPoint slide shows. XLHTML-BD carries its WebView2 host over to Excel.
+
+The detailed documents ([SKILL.md](SKILL.md), [references/cells.md](references/cells.md), [references/how-it-works.md](references/how-it-works.md)) are in Korean. The tool itself reports in English on a PC that is not Korean (`-Lang en` forces it).
+
+## Install
+
+Building needs **Windows and Excel (the desktop app)**. Pick one of the ways below.
+
+### 1. Let your agent do it (easiest)
+
+Open your agent (Claude Code, Codex, Gemini CLI) and say:
+
+```text
+Install this skill: https://github.com/Krocean/XLHTML-BD
+```
+
+### 2. One command
+
+Paste the line for your agent into PowerShell (needs git).
+
+Claude Code:
+
+```powershell
+git clone https://github.com/Krocean/XLHTML-BD.git "$env:USERPROFILE\.claude\skills\xl-html"
+```
+
+Codex (GPT) · Gemini CLI (both read this folder):
+
+```powershell
+git clone https://github.com/Krocean/XLHTML-BD.git "$env:USERPROFILE\.agents\skills\xl-html"
+```
+
+### 3. Claude Code plugin
+
+Enter these two lines in Claude Code, one after the other.
+
+```text
+/plugin marketplace add Krocean/XLHTML-BD
+/plugin install xl-html@xl-html
+```
+
+If you already cloned into `.claude\skills\xl-html` (way 2), delete that folder: with both, the skill shows up twice.
+
+### Without an agent
+
+Get this repository (green **Code** → **Download ZIP**, or `git clone`) and unpack it anywhere. Nothing is installed. Go on to [Build it yourself](#build-it-yourself).
+
+### Try it
+
+Say to your agent:
+
+- "Make a dashboard from the table in this Excel file that I can click, on the sheet."
+- "Put a screen into this workbook where sliders for price, quantity and discount recalculate the revenue."
+- "Put this HTML into an Excel file."
+
+## Build it yourself
+
+**The easy way**: drop an HTML file (or a folder) on `html2xl.cmd`. To put it into an existing Excel file, drop the HTML and the Excel file together. A double-click opens a file dialog. When it is done the result opens in Excel.
+
+From the command line:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\html2xl.ps1 mypage.html
+```
+
+Next to a table of an existing workbook:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\html2xl.ps1 mypage.html -Workbook report.xlsx -Cell "D2"
+```
+
+Run it without arguments to see every option. While it builds, Excel runs in a separate window that does not appear on screen, so you can go on using your own Excel. The original workbook is not changed; a new `.xlsm` is written.
+
+Any HTML goes in: a single file, a folder with CSS, scripts and pictures, a page that uses `fetch` and modules, a web address (`https://…`). On Windows it is drawn by the same engine as Edge.
+
+- **A folder**: every file in it goes in. This is the sure way for a page of several files.
+- **One HTML file**: the files its HTML, CSS and scripts name are found and taken along. A file whose name a script puts together (`"data/" + id + ".json"`) is not found, so give the folder for such a page.
+- Up to 200 MB of page files. Folder and file names may contain spaces and non-ASCII characters. The Windows user folder of the person who opens the file may contain characters outside the PC's code page (checked by simulating such a folder).
+- A file so deep inside the page that its whole path exceeds 260 characters on the receiving PC is the only file that fails to load (the build tells you).
+
+When there is no workbook yet to link with, `scripts\new-book.ps1` makes one from a description in JSON (cells, formulas, number formats, names, Excel tables). `examples\live-cells\cells.json` is such a description.
+
+## Linking with cells
+
+Without a script, with one attribute:
+
+```html
+<b data-xl="B5"></b>                           <!-- shows the cell as Excel shows it -->
+<input type="range" data-xl="B2" min="0" max="100">   <!-- shows the cell value; moving it writes the cell -->
+<table data-xl-table="Results"></table>        <!-- an Excel table as it is (follows added rows and filters) -->
+<div data-xl-var="--rate:B7"></div>            <!-- a cell value as a CSS variable -->
+<p data-xl-show="B20">…</p>                    <!-- visible only while the cell is true (data-xl-class sets a class) -->
+```
+
+With a script:
+
+```js
+xl.get("Sheet1!A1:C5")          // Promise: one value, or an array of rows
+xl.text("B7")                   // the text with the number format applied
+xl.set("B2", 42)                // write. xl.set("A1:B2", [[1,2],[3,4]]) works too
+xl.watch("A10:B15", rows => {}) // the values now, and again whenever they change
+xl.table("Results", rows => {}) // a table as objects by heading: rows[0]["Amount"]
+xl.append("Results", { "Month": "July", "Amount": 1800000 })   // add a row at the end of the table
+xl.goalSeek("B5", 2000000, "B2") // Excel's Goal Seek
+xl.onSelect(s => {})            // the cell selected in Excel.  xl.select("A12:C12") goes the other way
+xl.live                         // true when linked on the sheet
+```
+
+An address without a sheet name means the sheet the page sits on. Names defined in the workbook and names of Excel tables are addresses too. Text sent by a page never becomes a formula (text that starts with `=` goes in as text). Everything else, with measured response times, is in [references/cells.md](references/cells.md) (Korean).
+
+## Examples
+
+| File | What it is |
+|---|---|
+| `examples\live-cells.xlsm` | A revenue simulator next to a table (the picture above). Cells drive the page, sliders drive the cells. The Excel table is a chart and a table on the page (it follows filters and new rows); buttons add a row and call Goal Seek |
+| `examples\sales-dashboard.xlsm` | A single-file dashboard (charts, tabs, animation) |
+| `examples\multi-file.xlsm` | A page with CSS, script, picture and data files (uses `fetch`) |
+
+The HTML sources are in the same folder, and `examples\build-examples.ps1` builds the workbooks again.
+
+## What you see where
+
+| Where | What happens |
+|---|---|
+| Excel on Windows (macros allowed) | Runs on the sheet, linked both ways with the cells. `Ctrl+Shift+H` turns it off and on |
+| Excel for Mac | A click on the picture opens the page in the browser, with the cell values of that moment; while the workbook is open it follows the cells. **Values changed in the browser do not come back to Excel** |
+| Macros off, Excel on the web, phones, print | The still picture |
+
+A received file runs after "Enable Content" is clicked. A file from the internet may first need "Unblock" in its file properties.
+
+After cells have changed, the still picture becomes what the page shows when the workbook is saved, printed or closed (the undo history is cleared at that moment). Build with `-KeepPicture` to keep the picture as it was built. On a sheet with frozen panes the page stays in its place too.
+
+## The macro and safety
+
+A built `.xlsm` contains a VBA macro. Its source is in [scripts/vba](scripts/vba) as plain text and is the same in every workbook.
+
+- It runs only after the person who opens the file clicks "Enable Content". It changes no security setting of Excel, no trusted location and nothing in the registry.
+- The macro changes cells only when a page stored in the workbook asks for it, and text sent by a page never becomes a formula.
+- A workbook that already has other macros is refused: nothing is added to it.
+
+More in [SECURITY.md](SECURITY.md) and [references/how-it-works.md](references/how-it-works.md) (Korean).
+
+## FAQ
+
+**Can I put a web page (HTML) on an Excel sheet?**
+Yes. Drop an HTML file on `html2xl.cmd` and you get an `.xlsm` with the page in it. In Excel for Windows it is not a picture: the page really runs in place on the sheet and is linked both ways with the cells.
+
+**Can an AI (Claude, GPT, Gemini) build an Excel dashboard with this?**
+Yes. Install this repository as a skill ([Install](#install)) and tell Claude Code, Codex or Gemini CLI "make a dashboard from this Excel table that I can click". The agent writes the page, puts it into the workbook and checks the result on a preview picture. It does not work in the web chats (claude.ai, ChatGPT, Gemini), because it needs Windows and Excel.
+
+**What does the person who receives the file have to install?**
+Nothing. They open the file in the Excel desktop app on Windows and click "Enable Content". The page runs on the Edge engine (WebView2) that Windows already has.
+
+**How is it different from an Office Add-in?**
+No server, no add-in to install, no account: one `.xlsm` file. In return, Excel for the web and phones show a still picture, and a Mac opens the page in the browser. If it has to run the same everywhere, an Office Add-in is the right tool.
+
+**Does it work on a Mac?**
+Building works on Windows only. In Excel for Mac a click on the picture opens the page in the browser, where it follows the cell values. Values changed in the browser do not come back to Excel (not yet verified on a real Mac).
+
+**And PowerPoint?**
+The sister project [PPHTML-BD](https://github.com/Krocean/PPHTML-BD) does the same inside slide shows.
+
+A short description written for AI agents is in [llms.txt](llms.txt).
+
+## What is verified and what is not
+
+- **Windows, verified**: 177 automated checks pass in a separate Excel that does not appear on screen (Excel LTSC 2024, 64-bit), `tests\run-tests.ps1`. They cover:
+  - running on the sheet in the place of the picture, scrolling and zooming, switching sheets, turning off and on, closing and opening again, pages of several files, putting a page into an existing workbook
+  - cells ↔ page both ways: formulas recalculating, dates, protected sheets, links that lead elsewhere, names and tables on other sheets
+  - an Excel table as table and chart of the page, following filters, adding rows (tables and plain lists), Goal Seek, selection both ways, `data-xl-var`, `data-xl-class`, `data-xl-show`
+  - place and clipping on sheets with frozen rows and columns
+  - the still picture changing when the workbook is saved or printed, and `-KeepPicture`
+  - a list of 3,000 rows and limits for the response times (the measured values are in [references/cells.md](references/cells.md), section 6)
+  - a page written the current way (`tests\pages\compat`) given as one HTML file: modules and `import()`, `fetch`, a worker, `localStorage` (kept after opening again), CSS with `@import`, pictures with spaces and Korean in their names
+  - files whose encoded pieces start with `+` arriving unchanged (compared by SHA-256)
+  - a cache folder with characters outside the code page of this Windows (simulating a PC with such a user name)
+  - a very deep file inside a page, and a source path given as `\\?\C:\…`
+  - the separate Excel ending while it starts (ended from outside): the tool starts another one by itself and goes on
+  - a PC that cannot use WebView2, simulated by switching the engine off: the workbook opens without a message, the still picture stays, the file for the browser gets the cell values and follows them
+- Checks that need no Excel (`tests\check-static.ps1`): the scripts parse, the code files are ASCII, the texts of both languages have the same keys, the documents point at files that exist, the three places of the version agree, the workbooks of the repository carry no Office account name and no folder of a PC. They also run in GitHub Actions.
+- **Windows, not verified**: the tests are scripts operating the page and the cells. These were not run:
+  - a PC that really has no WebView2 runtime
+  - a PC where macros or Win32 API calls are blocked by policy (Group Policy, Defender ASR). The still picture is expected there, but it was not tried.
+  - building on a PC with long path support switched off (the Windows default); the PC used here has it on
+  - a person using a visible Excel window with mouse and keyboard
+  - a page writing while a cell is being edited
+  - real printing, and cloud files with AutoSave on
+  - 32-bit Excel and other versions of Excel (Microsoft 365 subscription, 2016, 2019, 2021)
+- **Mac, not verified on a real Mac**: the Mac code was compiled and run on Windows as far as writing the files and exporting the cell values (tables included), and the page made that way was opened in Edge, where it showed the values and followed them. Opening the browser, the folder access limits of macOS, and Safari were not tried.
+- **Running in place on the sheet on a Mac is an experiment and not part of the tool**: [docs/research/m365-block/README.md](docs/research/m365-block/README.md) (Korean) has the test file and what to look for on a real Mac.
+- **Installing as an agent skill (ways 1 to 3 above)** was written before the repository was public and has not been tried. The layout of the skill is that of PPHTML-BD.
+- When a page writes a cell, Excel's undo history is cleared (this is what Excel does when a macro changes a cell).
+
+Results from your PC, working or not, are a great help: please open an [issue](https://github.com/Krocean/XLHTML-BD/issues). See [CONTRIBUTING.md](CONTRIBUTING.md) (Korean).
+
+## License
+
+[MIT](LICENSE). Parts that come from other projects are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

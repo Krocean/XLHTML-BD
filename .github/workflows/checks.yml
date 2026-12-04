@@ -1,0 +1,22 @@
+# What can be checked without Excel: the scripts parse, the code files are ASCII, the texts of both languages
+# have the same keys, the documents point at files that exist, the three places of the version agree.
+# The pages on a sheet need a real Excel and are checked by hand (tests\run-tests.ps1).
+name: checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Static checks (Windows PowerShell 5.1, as on a user's PC)
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\check-static.ps1
+          exit $LASTEXITCODE

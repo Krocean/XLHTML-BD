@@ -1,0 +1,64 @@
+# XLHTML-BD
+
+> XLHTML-BD (skill name: xl-html) puts live HTML pages onto Excel worksheets. The page runs in place on the sheet and is linked both ways with the cells: change a cell and the page follows; move a slider on the page and the cell changes and Excel recalculates. The result is one .xlsm file: no server, no add-in, nothing to install for the person who opens it. It is an agent skill for Claude Code, OpenAI Codex and Gemini CLI, and also a plain command-line tool. MIT license.
+
+- Repository: https://github.com/Krocean/XLHTML-BD
+- Building needs Windows with the Excel desktop app. Verified on one PC so far: Windows 11, Excel LTSC 2024 (64-bit), Edge WebView2.
+- Sister project for PowerPoint slide shows: https://github.com/Krocean/PPHTML-BD (skill name: ppt-html)
+
+## When to use it
+
+- "Make an interactive dashboard, simulator or calculator inside this Excel file", driven by the workbook's own cells and tables.
+- "Put this HTML page (one file, a folder, or a web address) into an Excel workbook."
+- "Sliders and buttons that change cells and let Excel recalculate", "a chart that follows this Excel table", "a button that runs Goal Seek".
+
+## When not to use it
+
+- The user wants ordinary cells, formulas, native Excel charts or a plain .xlsx: use a spreadsheet library or skill instead.
+- The page must be live in Excel for the web, on a phone, in print, or with macros switched off: those show a still picture of the page.
+- Values changed on a Mac must come back to Excel: on a Mac a click opens the page in the browser, where it follows the cells but does not write back. Building on a Mac is not possible.
+
+## Install as an agent skill
+
+Claude Code (PowerShell, needs git):
+
+    git clone https://github.com/Krocean/XLHTML-BD.git "$env:USERPROFILE\.claude\skills\xl-html"
+
+OpenAI Codex and Gemini CLI:
+
+    git clone https://github.com/Krocean/XLHTML-BD.git "$env:USERPROFILE\.agents\skills\xl-html"
+
+Claude Code plugin:
+
+    /plugin marketplace add Krocean/XLHTML-BD
+    /plugin install xl-html@xl-html
+
+## Build commands (no agent needed)
+
+    powershell -ExecutionPolicy Bypass -File scripts\html2xl.ps1 page.html
+    powershell -ExecutionPolicy Bypass -File scripts\html2xl.ps1 page.html -Workbook report.xlsx -Cell "D2"
+    powershell -ExecutionPolicy Bypass -File scripts\new-book.ps1 -Spec cells.json -Out book.xlsx
+
+The build runs in a separate Excel that does not appear on screen, never changes the original workbook, and writes a new .xlsm. Exit codes: 0 done, 1 failed, 2 wrong usage, 3 built but the live check on the sheet did not pass.
+
+## Linking a page with cells
+
+Attributes: `data-xl="B5"` (show a cell; on an input, also write it), `data-xl-table="Results"` (an Excel table as an HTML table), `data-xl-var="--rate:B7"` (a cell as a CSS variable), `data-xl-class`, `data-xl-show`.
+
+Script (`window.xl`, injected automatically): `xl.get`, `xl.text`, `xl.set`, `xl.watch`, `xl.table`, `xl.append`, `xl.goalSeek`, `xl.onSelect`, `xl.select`, `xl.live`. Text sent by a page never becomes a formula.
+
+## Where the result runs
+
+- Excel for Windows with macros allowed: live on the sheet, both ways.
+- Excel for Mac: a click on the picture opens the page in the browser with the current cell values (not verified on a real Mac).
+- Macros off, Excel for the web, phones, print: a still picture.
+
+## Documents
+
+- [README (English)](https://raw.githubusercontent.com/Krocean/XLHTML-BD/main/README-EN.md): overview, install, examples, what is verified and what is not
+- [README (Korean)](https://raw.githubusercontent.com/Krocean/XLHTML-BD/main/README.md)
+- [SKILL.md](https://raw.githubusercontent.com/Krocean/XLHTML-BD/main/SKILL.md): the instructions an agent follows when it builds (Korean)
+- [references/cells.md](https://raw.githubusercontent.com/Krocean/XLHTML-BD/main/references/cells.md): the whole cell API with measured response times (Korean)
+- [references/how-it-works.md](https://raw.githubusercontent.com/Krocean/XLHTML-BD/main/references/how-it-works.md): how the page is hosted on the sheet, what the macro does, limits (Korean)
+- [CHANGELOG.md](https://raw.githubusercontent.com/Krocean/XLHTML-BD/main/CHANGELOG.md)
+- [SECURITY.md](https://raw.githubusercontent.com/Krocean/XLHTML-BD/main/SECURITY.md): what the macro in a built workbook does and does not do

@@ -2,6 +2,7 @@
 .SYNOPSIS
   Builds the example workbooks of this folder again (sales-dashboard.xlsm, multi-file.xlsm, live-cells.xlsm).
   Run it after changing an example or the engine. Nothing appears on screen.
+  At the end clear-info.ps1 takes the name of the Office account and the folder of this PC out of the files.
 #>
 # Plain ASCII on purpose (see scripts\lib\xl_core.ps1).
 $ErrorActionPreference = 'Stop'
@@ -23,4 +24,7 @@ if (Test-Path -LiteralPath $tmp) {
   Run @((Join-Path $PSScriptRoot 'live-cells\index.html'), '-Workbook', $tmp, '-Cell', 'E2', '-Width', '560', '-Canvas', '820x600', '-Out', (Join-Path $PSScriptRoot 'live-cells.xlsm'))
   Remove-Item -LiteralPath $tmp -Force
 } else { $script:Fail++ }
+# the files go into a public repository: no account name, no folder of this PC in them
+& $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'clear-info.ps1') | Out-Host
+if ($LASTEXITCODE -ne 0) { $script:Fail++ }
 exit $script:Fail

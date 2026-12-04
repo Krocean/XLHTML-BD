@@ -1,0 +1,40 @@
+# Creates a GitHub release when VERSION names a version that has no release yet.
+# To ship a new version: raise the number in VERSION (and XH_VERSION in scripts/vba/modXlHtml.bas),
+# add a "## <version> — <date>" section at the top of CHANGELOG.md, and push to main.
+# The section becomes the release notes. Nothing happens when that version is already released.
+name: release
+
+on:
+  push:
+    branches: [main]
+    paths: [VERSION, CHANGELOG.md]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create the release for VERSION if it is missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ver=$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' VERSION | head -n 1)
+          if [ -z "$ver" ]; then echo "No x.y.z version found in VERSION"; exit 1; fi
+          tag="v$ver"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag is already released; nothing to do."
+            exit 0
+          fi
+          # Release notes: the CHANGELOG.md section whose heading is "## <ver> ..." (also "## v<ver>" or "## [<ver>]").
+          awk -v v="$ver" '
+            /^## / { if (found) exit; h = $2; gsub(/^\[|\]$/, "", h); sub(/^v/, "", h); if (h == v) { found = 1; next } }
+            found { print }
+          ' CHANGELOG.md > notes.md || true
+          if [ ! -s notes.md ]; then echo "CHANGELOG.md has no section for $ver yet." > notes.md; fi
+          gh release create "$tag" --target "$GITHUB_SHA" --title "xl-html $ver" --notes-file notes.md

@@ -1,0 +1,9 @@
+# Every checkout gets the bytes the tests ran on: LF line ends, whatever core.autocrlf is set to.
+* text=auto eol=lf
+# cmd.exe wants CRLF in a batch file: stored and checked out as it is, never converted.
+*.cmd -text
+*.xlsm binary
+*.xlsx binary
+*.png binary
+*.gif binary
+*.bin binary

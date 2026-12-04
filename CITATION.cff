@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "XLHTML-BD 를 쓰셨다면 아래처럼 출처를 남겨 주세요. If you use XLHTML-BD, please credit it as below."
+title: "XLHTML-BD"
+type: software
+authors:
+  - name: "Krocean"
+    website: "https://github.com/Krocean"
+repository-code: "https://github.com/Krocean/XLHTML-BD"
+url: "https://github.com/Krocean/XLHTML-BD"
+abstract: "Agent skill and command-line tool that runs live HTML pages on Excel worksheets (Edge WebView2 in an .xlsm) and links them both ways with cells."
+keywords:
+  - excel
+  - html
+  - webview2
+  - spreadsheet
+  - dashboard
+  - agent-skills
+license: MIT
