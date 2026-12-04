@@ -50,6 +50,7 @@ function Convert-XlError($Err) {
   if ($m -eq 'NO-EXCEL') { return (T 'noExcel') }
   if ($m -eq 'XL-TIMEOUT') { return (T 'xlTimeout') }
   if ($m -eq 'XL-ENDED') { return (T 'xlEnded') }
+  if ($m -eq 'XL-BLOCKED') { return (T 'xlBlocked') }
   $where = ''
   try { $where = ' (' + [IO.Path]::GetFileName($Err.InvocationInfo.ScriptName) + ':' + $Err.InvocationInfo.ScriptLineNumber + ')' } catch {}
   return $m + $where
@@ -407,6 +408,16 @@ try {
   [void](Invoke-XlMacro $app $wb 'XlHtml_Start')
   [void](Show-Page $app $wb $first)
   $live = Wait-PageState $app $wb $first.N 30
+  if ($live -eq 'failed') {
+    # On a PC whose graphics card is busy, the engine that drew the pictures may still be ending, and the new
+    # one does not come up in time (see Clear-XlEngine). The file is all right; only this check came too
+    # early. Once more, after the old engine has had time to go.
+    [void](Invoke-XlMacro $app $wb 'XlHtml_Stop')
+    [void](Clear-XlEngine 45)
+    [void](Invoke-XlMacro $app $wb 'XlHtml_Start')
+    [void](Show-Page $app $wb $first)
+    $live = Wait-PageState $app $wb $first.N 45
+  }
   Start-Sleep -Milliseconds 700
   $rect = Invoke-XlMacro $app $wb 'XlHtml_Rect' @($first.N)
   $areaRect = Invoke-XlMacro $app $wb 'XlHtml_AreaRect' @($first.N)

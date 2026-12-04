@@ -13,7 +13,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Initialize-Console
 # a link of a page that leads elsewhere opens no browser window during the tests
 $env:XLHTML_NOOPEN = '1'
-# -Part single | multi | mac | book | cells | compat runs only that part
+# -Part single | multi | mac | book | cells | compat | start runs only that part
 function Want([string]$Name) { return (-not $Part -or $Part -eq $Name) }
 $out = Join-Path (Get-XlRoot) 'test'
 $shots = Join-Path $out 'shots'
@@ -154,7 +154,7 @@ try {
   if (-not $SkipBuild -and (Want 'cells')) {
     Say '== build: the page linked with cells'
     foreach ($f in $t5, $t7, $book5) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
-    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ex 'live-cells\new-book.ps1') -Out $book5 | Out-Null
+    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\new-book.ps1') -Spec (Join-Path $ex 'live-cells\cells.json') -Out $book5 | Out-Null
     Check 'a workbook with formulas, names and a table is there' (Test-Path -LiteralPath $book5)
     $r = Build @((Join-Path $ex 'live-cells\index.html'), '-Workbook', $book5, '-Cell', 'E2', '-Width', '560', '-Canvas', '820x600', '-Out', $t5)
     Check 'the page goes into that workbook, next to the table' ($r.Code -eq 0 -and (Test-Path -LiteralPath $t5)) $r.Text
@@ -788,6 +788,35 @@ try {
   Shot $x '8-book-page2'
   $x.Wb.Saved = $true; $x.Wb.Close($false)
   Stop-XlWatch; [void](Stop-Xl)
+  }
+
+  if (Want 'start') {
+  Say '== the hidden Excel is ended from outside while it starts'
+  # Excel itself now and then fails while it starts, and the start after such a failure asks "start in safe
+  # mode?" and waits. Here the first Excel that is started is ended from outside, the way a failure of its own
+  # ends it: the tool has to come up with another Excel by itself (see Start-Xl in scripts\lib\xl_core.ps1).
+  $ender = [PowerShell]::Create()
+  [void]$ender.AddScript({
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ($sw.Elapsed.TotalSeconds -lt 30) {
+      $p = Get-CimInstance Win32_Process -Filter "Name='EXCEL.EXE'" | Where-Object { $_.CommandLine -like '*xl-html\hd\anchor.xlsx*' } | Select-Object -First 1
+      if ($p) { Stop-Process -Id $p.ProcessId -Force; return 'ended' }
+      Start-Sleep -Milliseconds 100
+    }
+    return 'none'
+  })
+  $h = $ender.BeginInvoke()
+  $sw = [Diagnostics.Stopwatch]::StartNew(); $app = $null; $err = ''
+  try { $app = Start-Xl } catch { $err = $_.Exception.Message }
+  $took = $sw.Elapsed.TotalSeconds
+  $did = [string]($ender.EndInvoke($h) -join '')
+  $ender.Dispose()
+  Check 'the first Excel was ended while it started' ($did -eq 'ended') $did
+  $books = 0; try { $books = [int]$app.Workbooks.Count } catch {}
+  Check 'the tool came up with another Excel by itself' ($books -ge 1) $err
+  Check 'and that took less than a minute' ($took -lt 60) ('{0:0.0} s' -f $took)
+  $app = $null
+  [void](Stop-Xl)
   }
 } catch {
   $script:Fails++

@@ -179,9 +179,67 @@ function Stop-Xl {
   if ($forced) { return 'ended (forced)' }
   return 'ended'
 }
+# The page engine (WebView2) of the hidden Excel runs in processes of its own. They end a moment after the
+# engine is closed - or half a minute after, when another program keeps the graphics card of the PC busy. An
+# engine that is started while the old one is still ending waits for it and does not come up in time. (Seen
+# while another program used 90 % of the GPU: the old engine took more than 20 seconds to end, and builds
+# reported "the page did not come up on the sheet".) This waits up to $WaitSec for those processes to end.
+# With -EndRest it then ends what is left: only when no hidden Excel is running, because an Excel whose old
+# engine is ended from outside cannot start a new one (it answers 800700AA, "in use"). It counts only
+# processes that were started for the profile of the hidden Excel: never the engine of an Excel the user has
+# open, which has a profile of its own.
+function Clear-XlEngine([int]$WaitSec = 6, [switch]$EndRest) {
+  $dir = Join-Path (Join-Path (Get-XlRoot) 'hd') 'wvdata'
+  $like = '*' + [Management.Automation.WildcardPattern]::Escape($dir) + '*'
+  $find = { @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like $like }) }
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  $left = @()
+  while ($true) {
+    $left = & $find
+    if ($left.Count -eq 0) { return 'gone' }
+    if ($sw.Elapsed.TotalSeconds -ge $WaitSec) { break }
+    Start-Sleep -Milliseconds 250
+  }
+  if (-not $EndRest) { return 'still there' }
+  foreach ($p in $left) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch {} }
+  $sw.Restart()
+  while ($sw.Elapsed.TotalSeconds -lt 3 -and (& $find).Count -gt 0) { Start-Sleep -Milliseconds 200 }
+  return 'ended'
+}
+# Asks a window of the hidden Excel that waits for an answer to close (the same as its X or Esc).
+function Close-XlPrompt($Win) { [void][DeskKit.Desk]::Close($script:XlDesk, $Win.Hwnd) }
+# One try at starting the hidden Excel. Returns its Application object, or as a text why it did not come up:
+# 'ended' (the process is gone), 'blocked' (a window of Excel waits for an answer and does not close) or
+# 'timeout'. An Excel that did not come up is ended before this returns.
+function Start-XlOnce([string]$Exe, [string]$Anchor, [string]$Dir, [int]$WaitSec, [int]$BlockedSec = 8) {
+  # /x = a process of its own, also when an Excel is already running
+  $newPid = [DeskKit.Desk]::Start($script:XlDesk, ('"{0}" /x "{1}"' -f $Exe, $Anchor), $Dir)
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  $asked = $null
+  $why = 'timeout'
+  while ($sw.Elapsed.TotalSeconds -lt $WaitSec) {
+    Start-Sleep -Milliseconds 500
+    try {
+      $app = Get-XlApp
+      if ($app.Workbooks.Count -ge 1) { return $app }
+    } catch {}
+    if (-not (Get-Process -Id $newPid -ErrorAction SilentlyContinue)) { return 'ended' }
+    $open = @([DeskKit.Desk]::Windows($script:XlDesk, $newPid) | Where-Object { $_.Visible -and ($_.Class -eq '#32770' -or $_.Class -eq 'NUIDialog') })
+    if ($open.Count -eq 0) { $asked = $null; continue }
+    foreach ($w in $open) { Close-XlPrompt $w }
+    if (-not $asked) { $asked = [Diagnostics.Stopwatch]::StartNew() }
+    elseif ($asked.Elapsed.TotalSeconds -ge $BlockedSec) { $why = 'blocked'; break }
+  }
+  try { Stop-Process -Id $newPid -Force -ErrorAction SilentlyContinue } catch {}
+  $sw.Restart()
+  while ($sw.Elapsed.TotalSeconds -lt 5 -and (Get-Process -Id $newPid -ErrorAction SilentlyContinue)) { Start-Sleep -Milliseconds 200 }
+  return $why
+}
 # Starts the hidden Excel and returns its Application object.
 function Start-Xl([int]$WaitSec = 90) {
   [void](Stop-Xl)
+  # what the engine of the Excel before this one left behind
+  [void](Clear-XlEngine 6 -EndRest)
   $exe = Find-ExcelExe
   if (-not $exe) { throw 'NO-EXCEL' }
   $dir = Join-Path (Get-XlRoot) 'hd'
@@ -191,24 +249,23 @@ function Start-Xl([int]$WaitSec = 90) {
   $env:XLHTML_WV2_DATA = Join-Path $dir 'wvdata'
   $anchor = Join-Path $dir 'anchor.xlsx'
   if (-not (Test-Path -LiteralPath $anchor)) { New-XlAnchor $anchor }
-  # /x = a process of its own, also when an Excel is already running
-  $newPid = [DeskKit.Desk]::Start($script:XlDesk, ('"{0}" /x "{1}"' -f $exe, $anchor), $dir)
-  $sw = [Diagnostics.Stopwatch]::StartNew()
-  $alive = $true
-  while ($sw.Elapsed.TotalSeconds -lt $WaitSec) {
-    Start-Sleep -Milliseconds 500
-    try {
-      $app = Get-XlApp
-      if ($app.Workbooks.Count -ge 1) { return $app }
-    } catch {}
-    $alive = [bool](Get-Process -Id $newPid -ErrorAction SilentlyContinue)
-    if (-not $alive) { break }
-    foreach ($w in [DeskKit.Desk]::Windows($script:XlDesk, $newPid)) {
-      if ($w.Visible -and ($w.Class -eq '#32770' -or $w.Class -eq 'NUIDialog')) { [void][DeskKit.Desk]::Close($script:XlDesk, $w.Hwnd) }
-    }
+  # Excel itself now and then fails while it starts. Seen on the PC this was written on: Excel ended with an
+  # error of its own (0xc0000005 in oleaut32.dll) a second after it was started, and the start after that asked
+  # "start in safe mode?" - a question that does not close when asked to - until the 90 seconds were over. Two
+  # builds in a row failed. Both are over with one more start, so a start that ends at once, or that waits for
+  # an answer, is tried again. A start that only takes long is not: a second wait would not be shorter.
+  $why = ''
+  for ($try = 1; $try -le 3; $try++) {
+    $r = Start-XlOnce $exe $anchor $dir $WaitSec
+    if ($r -isnot [string]) { return $r }
+    $why = $r
+    if ($why -eq 'timeout') { break }
+    [void](Stop-Xl)
+    Start-Sleep -Milliseconds 700
   }
-  if ($alive) { try { Stop-Process -Id $newPid -Force -ErrorAction SilentlyContinue } catch {}; throw 'XL-TIMEOUT' }
-  throw 'XL-ENDED'
+  if ($why -eq 'ended') { throw 'XL-ENDED' }
+  if ($why -eq 'blocked') { throw 'XL-BLOCKED' }
+  throw 'XL-TIMEOUT'
 }
 # While the build runs, message boxes of the hidden Excel (a macro error, a question) are written down and
 # closed, so that the build never waits for a click nobody can make.

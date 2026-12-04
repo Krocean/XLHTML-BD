@@ -80,7 +80,7 @@ try {
     $r = Build @((Join-Path $ex 'multi-file'), '-Out', (Join-Path $dir 'multi-file.xlsm'))
     $b['multi-file'] = @{ sec = $r.Sec; code = $r.Code; kb = [Math]::Round((Get-Item -LiteralPath (Join-Path $dir 'multi-file.xlsm')).Length / 1KB) }
     $book = Join-Path $dir 'live-cells.xlsx'
-    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File (Join-Path $ex 'live-cells\new-book.ps1') -Out $book | Out-Null
+    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\new-book.ps1') -Spec (Join-Path $ex 'live-cells\cells.json') -Out $book | Out-Null
     $r = Build @((Join-Path $ex 'live-cells\index.html'), '-Workbook', $book, '-Cell', 'E2', '-Width', '560', '-Canvas', '820x600', '-Out', (Join-Path $dir 'live-cells.xlsm'))
     $b['live-cells'] = @{ sec = $r.Sec; code = $r.Code; kb = [Math]::Round((Get-Item -LiteralPath (Join-Path $dir 'live-cells.xlsm')).Length / 1KB) }
     foreach ($k in $b.Keys) { Say ("   {0,-16} built in {1,5} s   {2,5} KB   (exit {3})" -f $k, $b[$k].sec, $b[$k].kb, $b[$k].code) }

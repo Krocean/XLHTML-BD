@@ -18,7 +18,7 @@ Run @((Join-Path $PSScriptRoot 'sales-dashboard.html'))
 Run @((Join-Path $PSScriptRoot 'multi-file'))
 # a page linked with the cells of a workbook: the workbook (a table with formulas) is made first
 $tmp = Join-Path $env:TEMP ('xlhtml-example-' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.xlsx')
-& $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'live-cells\new-book.ps1') -Out $tmp | Out-Host
+& $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\new-book.ps1') -Spec (Join-Path $PSScriptRoot 'live-cells\cells.json') -Out $tmp | Out-Host
 if (Test-Path -LiteralPath $tmp) {
   Run @((Join-Path $PSScriptRoot 'live-cells\index.html'), '-Workbook', $tmp, '-Cell', 'E2', '-Width', '560', '-Canvas', '820x600', '-Out', (Join-Path $PSScriptRoot 'live-cells.xlsm'))
   Remove-Item -LiteralPath $tmp -Force
