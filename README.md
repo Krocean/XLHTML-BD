@@ -216,7 +216,7 @@ AI 가 읽기 좋게 줄인 설명은 [llms.txt](llms.txt) 에 있습니다.
   - 32비트 Excel 과 다른 Excel 버전(Microsoft 365 구독판, 2016·2019·2021)
 - **Mac — 실제 Mac 에서는 확인하지 못함**: Mac 용 코드를 Windows 에서 컴파일·실행해 파일 쓰기와 셀 값(표 포함) 내보내기까지 확인했고, 그렇게 만들어진 페이지를 Edge 로 열어 값과 표가 보이고 따라 바뀌는 것을 확인했습니다. 브라우저를 여는 단계, macOS 의 폴더 접근 제한, Safari 에서의 동작은 미확인입니다.
 - **Mac 에서 시트 안에서 바로 돌게 하는 방법 — 실험 중, 도구에는 들어 있지 않음**: PowerPoint 가 Mac 에서 쓰는 Microsoft 365 대화형 블록을 엑셀 시트에 넣어 보았습니다. 확인한 PC 의 엑셀(LTSC 2024)은 그 파일을 문제없이 열지만 블록을 돌리지는 못해서, 되는지 안 되는지 판단하지 못했습니다. 실제 Mac 에서 열어 볼 시험 파일과 볼 것은 [docs/research/m365-block/README.md](docs/research/m365-block/README.md) 에 있습니다.
-- **AI 스킬로 설치하는 방법(위의 방법 1~3)** 은 저장소를 공개하기 전에 쓴 것이라 실제로 설치해 보지 못했습니다. 스킬의 구성은 PPHTML-BD 와 같습니다.
+- **AI 스킬로 설치하는 방법 — 일부만 확인함**: 공개한 저장소에서 새로 받아 확인했습니다. 방법 2 의 `git clone` 으로 받은 폴더에서 `tests\check-static.ps1` 이 통과하고 예제가 만들어졌고, 방법 3 은 같은 일을 하는 명령(`claude plugin marketplace add Krocean/XLHTML-BD`, `claude plugin install xl-html@xl-html`)으로 플러그인이 설치되고 켜지는 것까지 봤습니다. 설치한 스킬을 AI 가 대화 중에 불러 쓰는 것, Codex 와 Gemini CLI 가 이 폴더를 읽는 것, 방법 1(주소를 주고 AI 에게 맡기기)은 해 보지 못했습니다. 스킬의 구성은 PPHTML-BD 와 같습니다.
 - 페이지가 셀에 쓰면 엑셀의 실행 취소 기록이 지워집니다 (매크로가 셀을 바꿀 때의 엑셀 동작).
 
 내 PC 에서 돌려 본 결과(되든 안 되든)를 [이슈](https://github.com/Krocean/XLHTML-BD/issues)로 알려 주시면 큰 도움이 됩니다. 참여 방법은 [CONTRIBUTING.md](CONTRIBUTING.md).
