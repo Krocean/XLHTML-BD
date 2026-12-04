@@ -16,7 +16,7 @@ param(
   [int]$WaitSec = 12
 )
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 . (Join-Path $root 'scripts\lib\xl_core.ps1')
 Initialize-Console
 if (-not $Html) { $Html = Join-Path $PSScriptRoot 'probe.html' }

@@ -1,0 +1,21 @@
+{
+  "name": "xl-html",
+  "description": "XLHTML-BD: live web pages on Excel sheets, linked both ways with cells (Edge WebView2)",
+  "owner": {
+    "name": "Krocean",
+    "url": "https://github.com/Krocean"
+  },
+  "plugins": [
+    {
+      "name": "xl-html",
+      "source": "./",
+      "description": "HTML 페이지를 엑셀 시트 위 그 자리에서 움직이게 하고 셀과 양방향으로 잇는 스킬. 엑셀 표로 눌러 보는 대시보드·시뮬레이터 만들기, 이미 있는 HTML 을 통합 문서에 넣기. Windows 와 Excel 에서 만들고, 결과 .xlsm 은 Windows Excel 에서 시트 위에서 움직임(Mac Excel 은 브라우저로 열림).",
+      "category": "productivity",
+      "tags": ["excel", "xlsm", "html", "dashboard", "spreadsheet", "webview2", "windows", "vba"],
+      "homepage": "https://github.com/Krocean/XLHTML-BD",
+      "repository": "https://github.com/Krocean/XLHTML-BD",
+      "license": "MIT",
+      "author": { "name": "Krocean" }
+    }
+  ]
+}

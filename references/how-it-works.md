@@ -35,7 +35,7 @@
 - 이벤트가 없는 그 밖의 변화(표시 형식, 정렬, 이벤트를 끈 매크로)는 1.2초마다(큰 범위는 조용할 때 5초쯤마다, 늦어도 15초마다) 한 번 더 확인해서 잡습니다. 지켜보는 곳이 많으면 한 번에 다 읽지 않습니다. 4ms 쯤 읽고 멈췄다가 다음 타이머 박자에 이어서 읽습니다.
 - 선택한 셀은 페이지가 `xl.onSelect` 나 `data-xl-table` 을 쓸 때만 알려 줍니다.
 
-사용법과 잰 반응 시간은 [CELLS.md](CELLS.md) 에 있습니다.
+사용법과 잰 반응 시간은 [cells.md](cells.md) 에 있습니다.
 
 ## 정지 그림
 
@@ -83,16 +83,21 @@ Mac 의 Excel 은 VBA 에서 브라우저 화면을 시트에 띄울 방법이 �
 ## 폴더
 
 ```
-html2xl.cmd            끌어다 놓거나 더블클릭하는 실행 파일
-scripts\html2xl.ps1    만들기 도구
-scripts\vba\           통합 문서에 들어가는 매크로 (modXlHtml, modXlWv2, clsXlEvents)
+html2xl.cmd              끌어다 놓거나 더블클릭하는 실행 파일
+SKILL.md                 AI 에이전트가 읽는 사용 설명서 (스킬 본체)
+scripts\html2xl.ps1      만들기 도구
+scripts\new-book.ps1     통합 문서(.xlsx)를 설명(JSON)에서 만드는 도구
+scripts\vba\             통합 문서에 들어가는 매크로 (modXlHtml, modXlWv2, clsXlEvents)
 scripts\js\xl-bridge.js  페이지에 들어가는 window.xl
 scripts\lib, scripts\cs  만들기 도구의 부품
-examples\              예제 HTML 과 만들어진 .xlsm
-tests\run-tests.ps1    숨은 엑셀에서 도는 자동 검사
-tests\measure.ps1      빌드 시간, 파일 크기, 열기, 셀 반응 시간 재기
-tests\pages\compat\    검사에 쓰는 페이지 (모듈, fetch, 워커, 한글·공백 이름)
-experiments\           실험 (도구의 일부가 아님). m365-block: Mac 에서 시트 안에서 돌게 하는 블록
+assets\                  문구(한국어·영어), 소개 그림
+references\              자세한 문서 (cells.md, how-it-works.md)
+examples\                예제 HTML 과 만들어진 .xlsm
+tests\run-tests.ps1      숨은 엑셀에서 도는 자동 검사
+tests\measure.ps1        빌드 시간, 파일 크기, 열기, 셀 반응 시간 재기
+tests\check-static.ps1   Excel 없이 도는 검사 (구문, ASCII, 문구, 문서 링크, 판 번호)
+tests\pages\compat\      검사에 쓰는 페이지 (모듈, fetch, 워커, 한글·공백 이름)
+docs\research\           실험 기록 (도구의 일부가 아님). m365-block: Mac 에서 시트 안에서 돌게 하는 블록
 ```
 
 ## 필요한 것

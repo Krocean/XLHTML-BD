@@ -22,7 +22,7 @@ ppt-html(PPHTML-BD)이 만든 파일은 Mac 의 PowerPoint 에서도 슬라이�
 알아내지 못한 것:
 
 1. Mac 의 Excel(또는 Microsoft 365 구독판 Excel)이 이 블록을 돌리는가.
-2. 돌린다면, 블록 안의 페이지가 셀을 읽고 쓸 수 있는가. PowerPoint for Mac 에서는 블록 안의 페이지에 Office.js 가 없고 바깥 창에도 닿지 못했습니다(`..\..\..\PPHTML-BD\references\mac-powerpoint.md`). 엑셀도 같다면 페이지는 시트 안에서 보이지만 셀과는 끊깁니다.
+2. 돌린다면, 블록 안의 페이지가 셀을 읽고 쓸 수 있는가. PowerPoint for Mac 에서는 블록 안의 페이지에 Office.js 가 없고 바깥 창에도 닿지 못했습니다([mac-powerpoint.md](https://github.com/Krocean/PPHTML-BD/blob/main/references/mac-powerpoint.md)). 엑셀도 같다면 페이지는 시트 안에서 보이지만 셀과는 끊깁니다.
 
 ## Mac 에서 볼 것
 
@@ -63,5 +63,5 @@ ppt-html(PPHTML-BD)이 만든 파일은 Mac 의 PowerPoint 에서도 슬라이�
 다시 만들기:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File experiments\m365-block\make-block-test.ps1 -Check
+powershell -NoProfile -ExecutionPolicy Bypass -File docs\research\m365-block\make-block-test.ps1 -Check
 ```
