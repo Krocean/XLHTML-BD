@@ -22,6 +22,8 @@ Tell your coding agent (Claude Code, OpenAI Codex or Gemini CLI) "turn this tabl
 - 🖱️ **Selection both ways**: the row selected in Excel lights up on the page, a row clicked on the page is selected in Excel. A button of the page can call Excel's Goal Seek.
 - 📦 **One file**: no server, no add-in, just an `.xlsm`. The person who receives it installs nothing.
 
+If it is useful to you, a GitHub ⭐ helps other people find it.
+
 [한국어](README.md) · [Install](#install) · [Build it yourself](#build-it-yourself) · [Linking with cells](#linking-with-cells) · [Examples](#examples) · [Changelog](CHANGELOG.md)
 
 > **Sister project: [PPHTML-BD](https://github.com/Krocean/PPHTML-BD)** runs live web pages inside PowerPoint slide shows. XLHTML-BD carries its WebView2 host over to Excel.

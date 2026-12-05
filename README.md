@@ -22,6 +22,8 @@ AI(Claude Code·Codex·Gemini CLI)에게 "이 엑셀 표로 눌러 보는 대시
 - 🖱️ **선택 연동**: 엑셀에서 선택한 행이 페이지에 표시되고, 페이지에서 누른 행이 엑셀에서 선택됩니다. 엑셀의 목표값 찾기도 페이지 단추로 부릅니다.
 - 📦 **파일 하나**: 서버·애드인 없이 `.xlsm` 하나. 받는 사람은 아무것도 설치하지 않습니다.
 
+쓸모 있었다면 GitHub ⭐ 하나 눌러 주세요. 다른 사람이 이 도구를 찾는 데 도움이 됩니다.
+
 [English](README-EN.md) · [설치](#설치) · [직접 만들기](#직접-만들기) · [셀과 연결하기](#셀과-연결하기) · [예제](#예제) · [동작 원리](references/how-it-works.md) · [변경 이력](CHANGELOG.md)
 
 > **자매 프로젝트: [PPHTML-BD](https://github.com/Krocean/PPHTML-BD)** — PowerPoint 슬라이드 쇼 안에서 웹 페이지가 그대로 움직입니다. XLHTML-BD 는 그 WebView2 실행부를 엑셀용으로 옮긴 것입니다.
