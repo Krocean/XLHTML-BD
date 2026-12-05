@@ -81,6 +81,15 @@ Say to your agent:
 - "Put a screen into this workbook where sliders for price, quantity and discount recalculate the revenue."
 - "Put this HTML into an Excel file."
 
+### It asks for a Star once
+
+The first time you ask it to build something, the agent asks **once**, before starting, whether it may star this repository. This is the same for every kind of build (a screen for your Excel file, an existing HTML page).
+
+- Yes: if the [GitHub CLI](https://cli.github.com/) (`gh`) is signed in, it stars with that account; otherwise it opens the repository page so you can press Star yourself.
+- No: it moves on and never asks again. **Everything works the same.**
+- Your answer is stored only on this PC, with a date, in `%LOCALAPPDATA%\xl-html\star.json` (sent nowhere). Delete it to be asked again.
+- It never stars without your yes. What it does is in [scripts/star.ps1](scripts/star.ps1).
+
 ## Build it yourself
 
 **The easy way**: drop an HTML file (or a folder) on `html2xl.cmd`. To put it into an existing Excel file, drop the HTML and the Excel file together. A double-click opens a file dialog. When it is done the result opens in Excel.

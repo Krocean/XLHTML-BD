@@ -87,6 +87,7 @@ html2xl.cmd              끌어다 놓거나 더블클릭하는 실행 파일
 SKILL.md                 AI 에이전트가 읽는 사용 설명서 (스킬 본체)
 scripts\html2xl.ps1      만들기 도구
 scripts\new-book.ps1     통합 문서(.xlsx)를 설명(JSON)에서 만드는 도구
+scripts\star.ps1         처음 쓸 때 저장소 Star 를 한 번 묻는 도구 (사용자가 허락할 때만 누름)
 scripts\vba\             통합 문서에 들어가는 매크로 (modXlHtml, modXlWv2, clsXlEvents)
 scripts\js\xl-bridge.js  페이지에 들어가는 window.xl
 scripts\lib, scripts\cs  만들기 도구의 부품
