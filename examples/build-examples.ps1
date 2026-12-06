@@ -8,7 +8,8 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $tool = Join-Path $root 'scripts\html2xl.ps1'
-$ps = Join-Path $PSHOME 'powershell.exe'
+# Windows PowerShell 5.1, as the users of the tool start it ($PSHOME has no powershell.exe under PowerShell 7)
+$ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $script:Fail = 0
 function Run([string[]]$A) {
   & $ps -NoProfile -ExecutionPolicy Bypass -File $tool @A | Out-Host

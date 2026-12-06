@@ -7,6 +7,7 @@
 
 ## 점검
 - [ ] `tests\check-static.ps1` 이 통과한다
+- [ ] `scripts/js` 나 `examples/live-cells/index.html` 을 고쳤다면 `node tests/js/run.js` 가 통과한다
 - [ ] 코드를 고쳤다면 `tests\run-tests.ps1` 을 돌렸다 (결과를 위에 적었다)
 - [ ] `.ps1` / `.cs` / VBA / `.cmd` 는 ASCII 만 썼고, 문구는 `assets/strings.ko.json` 과 `strings.en.json` 에 같은 키로 넣었다
 - [ ] `scripts/vba` 나 `scripts/js` 를 고쳤다면 `examples\build-examples.ps1` 로 예제를 다시 만들었다

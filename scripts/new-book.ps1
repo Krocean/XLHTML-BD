@@ -54,7 +54,11 @@ try {
   $specPath = Resolve-UserPath $Spec $cwd
   if (-not (Test-Path -LiteralPath $specPath)) { throw ('USER|' + (T 'noFile' $specPath)) }
   $def = $null
-  try { $def = [IO.File]::ReadAllText($specPath, [Text.Encoding]::UTF8) | ConvertFrom-Json } catch { throw ('USER|' + (T 'badSpec' $_.Exception.Message)) }
+  # A description that is not UTF-8 is read in the code page of this PC: Set-Content of Windows PowerShell
+  # writes that one, and the names in Korean then went into the workbook as "?" marks, with no word of it.
+  $enc = [Text.Encoding]::UTF8
+  try { [void](New-Object Text.UTF8Encoding($false, $true)).GetString([IO.File]::ReadAllBytes($specPath)) } catch { $enc = [Text.Encoding]::Default }
+  try { $def = [IO.File]::ReadAllText($specPath, $enc) | ConvertFrom-Json } catch { throw ('USER|' + (T 'badSpec' $_.Exception.Message)) }
   if (-not $def) { throw ('USER|' + (T 'badSpec' $specPath)) }
   $sheets = @($def)
   if ($def.sheets) { $sheets = @($def.sheets) }
@@ -97,6 +101,7 @@ try {
   elseif ($m -eq 'XL-TIMEOUT') { $m = T 'xlTimeout' }
   elseif ($m -eq 'XL-ENDED') { $m = T 'xlEnded' }
   elseif ($m -eq 'XL-BLOCKED') { $m = T 'xlBlocked' }
+  elseif ($m -eq 'XL-BUSY') { $m = T 'xlBusy' }
   Say ((T 'failed') + ' ' + $m)
   $d = Get-XlDialogs
   if ($d.Count -gt 0) { Say ('Excel: ' + ($d -join ' / ')) }

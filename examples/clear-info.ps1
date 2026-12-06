@@ -2,7 +2,8 @@
 .SYNOPSIS
   Takes the name of the Office account and the folder of this PC out of the example workbooks, so that the
   files of the repository carry neither. Excel writes both into every workbook it saves: the author and the
-  last author (docProps\core.xml) and the folder the file was saved in (xl\workbook.xml).
+  last author (docProps\core.xml) and the folder the file was saved in (xl\workbook.xml). The organization
+  Office was set up for (docProps\app.xml) goes out with them.
   build-examples.ps1 runs this after building; tests\check-static.ps1 checks the result. Needs no Excel.
   A file that is already clean is left as it is.
 .EXAMPLE
@@ -28,6 +29,8 @@ function Edit-Part([string]$Part, [string]$Text) {
     $Text = [regex]::Replace($Text, '(<dc:creator>)[^<]*(</dc:creator>)', ('${1}' + $safe + '${2}'))
     $Text = [regex]::Replace($Text, '(<cp:lastModifiedBy>)[^<]*(</cp:lastModifiedBy>)', ('${1}' + $safe + '${2}'))
   }
+  # the organization Office was set up for (empty on a PC at home)
+  if ($Part -eq 'docProps/app.xml') { $Text = [regex]::Replace($Text, '(<Company>)[^<]*(</Company>)', '${1}${2}') }
   if ($Part -eq 'xl/workbook.xml') { $Text = [regex]::Replace($Text, $absPath, '') }
   return $Text
 }
@@ -41,7 +44,7 @@ function Clear-Info([string]$File) {
   $todo = @()
   $zip = [IO.Compression.ZipFile]::OpenRead($File)
   try {
-    foreach ($part in 'docProps/core.xml', 'xl/workbook.xml') {
+    foreach ($part in 'docProps/core.xml', 'docProps/app.xml', 'xl/workbook.xml') {
       $e = $zip.GetEntry($part)
       if (-not $e) { continue }
       $s = $e.Open()

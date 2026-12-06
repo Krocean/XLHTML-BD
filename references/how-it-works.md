@@ -55,7 +55,7 @@
 
 Mac 의 Excel 은 VBA 에서 브라우저 화면을 시트에 띄울 방법이 없습니다. 그래서:
 
-1. 그림을 클릭하면 페이지 파일을 임시 폴더에 풀고, 페이지가 쓰는 셀의 지금 값을 `xl-snapshot.js` 로 함께 씁니다.
+1. 그림을 클릭하면 페이지 파일을 임시 폴더에 풀고, 페이지가 쓰는 셀의 지금 값을 `xl-snapshot.js` 로 함께 씁니다. 임시 폴더에 쓸 수 없으면 Office 프로그램들이 함께 쓰는 폴더에, 그것도 안 되면 통합 문서 옆의 `xl-html-files` 폴더에 씁니다(이때는 Excel 이 그 폴더를 써도 되는지 한 번 물을 수 있습니다).
 2. macOS 의 `open` 으로 기본 브라우저에 엽니다 (안 되면 엑셀의 하이퍼링크 열기로).
 3. 통합 문서가 열려 있는 동안 셀이 바뀌면 `xl-snapshot.js` 를 다시 쓰고, 브라우저의 페이지가 1초마다 그 파일을 다시 읽어 따라갑니다.
 
@@ -96,7 +96,8 @@ references\              자세한 문서 (cells.md, how-it-works.md)
 examples\                예제 HTML 과 만들어진 .xlsm
 tests\run-tests.ps1      숨은 엑셀에서 도는 자동 검사
 tests\measure.ps1        빌드 시간, 파일 크기, 열기, 셀 반응 시간 재기
-tests\check-static.ps1   Excel 없이 도는 검사 (구문, ASCII, 문구, 문서 링크, 판 번호)
+tests\check-static.ps1   Excel 없이 도는 검사 (구문, ASCII, 줄 끝, VBA 의 Windows·Mac 갈래, C# 컴파일, 문구, 문서 링크, 판 번호)
+tests\js\run.js          Node.js 만으로 도는 검사 (페이지에 들어가는 xl-bridge.js 를 브라우저와 Excel 의 대역으로 돌림)
 tests\pages\compat\      검사에 쓰는 페이지 (모듈, fetch, 워커, 한글·공백 이름)
 docs\research\           실험 기록 (도구의 일부가 아님). m365-block: Mac 에서 시트 안에서 돌게 하는 블록
 ```
@@ -104,5 +105,5 @@ docs\research\           실험 기록 (도구의 일부가 아님). m365-block:
 ## 필요한 것
 
 - 만들 때: Windows, Excel(데스크톱 앱), PowerShell 5.1 (Windows 기본)
-- 볼 때(Windows): Excel(데스크톱 앱) + WebView2 런타임 (Windows 11 과 최신 Windows 10·Office 에 들어 있음). 없으면 그림을 클릭했을 때 브라우저로 열립니다(엔진을 꺼서 이 경로를 확인했고, 런타임이 실제로 없는 PC 에서는 돌려 보지 못했습니다). 확인한 환경은 Excel LTSC 2024 64비트 하나입니다.
+- 볼 때(Windows): Excel(데스크톱 앱) + 매크로 허용 + WebView2 런타임 (Windows 11 과 최신 Windows 10·Office 에 들어 있음). 런타임을 부르는 작은 파일 `WebView2Loader.dll` 은 Office 가 Excel 프로그램 폴더에 넣어 둔 것을 씁니다(확인한 Excel LTSC 2024 에는 있습니다. 다른 판의 Excel 에 있는지는 확인하지 못했습니다). 둘 중 하나가 없으면 그림을 클릭했을 때 브라우저로 열립니다(엔진을 꺼서 이 경로를 확인했고, 런타임이 실제로 없는 PC 에서는 돌려 보지 못했습니다). 확인한 환경은 Excel LTSC 2024 64비트 하나입니다.
 - 볼 때(Mac): Excel for Mac + 매크로 허용

@@ -111,9 +111,10 @@
     say('셀 값을 직접 고쳐도 이 화면이 바로 따라 바뀝니다.');
   } else {
     mode.textContent = '브라우저 보기'; mode.className = 'badge off';
-    say('엑셀의 셀 값을 보여 줍니다. 값은 엑셀에서 바꿔 주세요 (여기서 움직인 값은 엑셀로 돌아가지 않습니다).');
-    document.getElementById('seek').disabled = true;
-    document.getElementById('add').disabled = true;
+    say('엑셀의 셀 값을 보여 줍니다. 값은 엑셀에서 바꿔 주세요 (브라우저에서는 엑셀로 값을 보낼 수 없습니다).');
+    // nothing goes back to Excel from here, and a value moved here would lose the look Excel gives it
+    // ("20000" for "20,000원") while no formula follows it: every control that writes is switched off
+    ['price', 'qty', 'disc', 'seek', 'up', 'month', 'add', 'memo'].forEach(function (id) { document.getElementById(id).disabled = true; });
   }
 
   // The bars follow the Excel table: its rows as objects by heading. More rows, fewer rows, a filter - the

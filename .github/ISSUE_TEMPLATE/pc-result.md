@@ -12,7 +12,7 @@ title: "[PC] Windows ? / Excel ? : 결과"
 <details><summary>만들기 보고 (사용자 이름·경로는 지워 주세요)</summary>
 
 ```
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\html2xl.ps1 examples\sales-dashboard.html -Out %TEMP%\xlhtml-try.xlsm
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\html2xl.ps1 examples\sales-dashboard.html -Out xlhtml-try.xlsm
 ```
 
 ```

@@ -1,5 +1,10 @@
-# What can be checked without Excel: the scripts parse, the code files are ASCII, the texts of both languages
-# have the same keys, the documents point at files that exist, the three places of the version agree.
+# What can be checked without Excel.
+# static: the scripts parse, the code files are ASCII, the batch file has CR LF line ends, the VBA modules keep
+#   apart what only Excel for Windows and what only Excel for Mac can compile, the C# compiles the way the
+#   scripts compile it, the texts of both languages have the same keys and a place for every value, the
+#   documents point at files and headings that exist, the three places of the version agree.
+# page-script: the script that goes into every page (scripts/js/xl-bridge.js), run with stand-ins for the
+#   browser and for Excel. On a Mac the pages open in a browser, so it runs on all three systems.
 # The pages on a sheet need a real Excel and are checked by hand (tests\run-tests.ps1).
 name: checks
 
@@ -13,10 +18,26 @@ permissions:
 jobs:
   static:
     runs-on: windows-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Static checks (Windows PowerShell 5.1, as on a user's PC)
         shell: powershell
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File tests\check-static.ps1
           exit $LASTEXITCODE
+
+  page-script:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      # the Node.js the runner has; the tests need no packages
+      - name: Tests of the page script (Node.js alone)
+        run: |
+          node --version
+          node tests/js/run.js

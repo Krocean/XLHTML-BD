@@ -10,7 +10,12 @@ param([switch]$SkipBuild, [string]$Part = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'scripts\lib\xl_core.ps1')
+Initialize-XlText 'en'   # the texts of the tool (it may say that it waits for another build)
 Initialize-Console
+# The scripts of the tool are started the way their users start them: with Windows PowerShell 5.1. Its place
+# is the same on every Windows; the folder of the PowerShell that runs these tests ($PSHOME) has no
+# powershell.exe when that is PowerShell 7.
+$ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 # a link of a page that leads elsewhere opens no browser window during the tests
 $env:XLHTML_NOOPEN = '1'
 # -Part single | multi | mac | book | cells | compat | start runs only that part
@@ -28,9 +33,49 @@ function Check([string]$Name, $Ok, [string]$Detail = '') {
 }
 function Build([string[]]$BuildArgs) {
   $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'scripts\html2xl.ps1')) + $BuildArgs
-  $o = & (Join-Path $PSHOME 'powershell.exe') @a
+  $o = & $ps51 @a
   return @{ Code = $LASTEXITCODE; Text = ($o -join "`n") }
 }
+# How busy the graphics card of the PC is, in percent (the busiest card), and the program that uses it most.
+# Busy = -1 when Windows does not tell. Two readings of the counters of Windows, 0.7 seconds apart; the
+# counters have the same names in every language of Windows.
+function Get-GpuBusy {
+  $r = @{ Busy = -1; By = '' }
+  try {
+    $cat = New-Object Diagnostics.PerformanceCounterCategory('GPU Engine')
+    $a = $cat.ReadCategory()['Utilization Percentage']
+    Start-Sleep -Milliseconds 700
+    $b = $cat.ReadCategory()['Utilization Percentage']
+    $cards = @{}; $progs = @{}
+    foreach ($k in $b.Keys) {
+      if ($k -notmatch '^pid_(\d+)_luid_(\w+)_phys_(\d+)_eng_\d+_engtype_3D' -or -not $a.Contains($k)) { continue }
+      $prog = $Matches[1]; $card = $Matches[2] + '/' + $Matches[3]
+      $v = [double][Diagnostics.CounterSample]::Calculate($a[$k].Sample, $b[$k].Sample)
+      $cards[$card] = [double]$cards[$card] + $v
+      $progs[$prog] = [double]$progs[$prog] + $v
+    }
+    $max = 0.0; foreach ($v in $cards.Values) { if ($v -gt $max) { $max = $v } }
+    $r.Busy = [int][Math]::Round($max)
+    $top = ''; $max = 0.0; foreach ($k in $progs.Keys) { if ($progs[$k] -gt $max) { $max = $progs[$k]; $top = $k } }
+    if ($top) { try { $r.By = [string](Get-Process -Id ([int]$top) -ErrorAction Stop).ProcessName } catch {} }
+  } catch {}
+  return $r
+}
+# The page engine draws with the graphics card. When another program keeps the card busy (a slide show, a
+# video, a game), the pages come up late or not at all, and checks fail in rows that have nothing to do with
+# the code. The tests cannot change that; they say so.
+function Say-Gpu($g, [string]$When) {
+  if ($g.Busy -lt 50) { return }
+  $by = ''; if ($g.By) { $by = ', most of it by ' + $g.By }
+  Say ("  note  the graphics card is {0} % busy {1}{2}. Pages may then not come up on the sheet in time. Close what uses it and run the tests again." -f $g.Busy, $When, $by)
+}
+# A number as Excel shows it on this PC. Excel writes it with the signs for thousands and decimals Windows is
+# set to ("1,620,000" here, "1.620.000" on a German PC), and so does .NET.
+function Num([double]$v, [string]$Format = '#,##0') { return $v.ToString($Format, [Globalization.CultureInfo]::CurrentCulture) }
+# the same as a part of a pattern (-match)
+function NumRx([double]$v, [string]$Format = '#,##0') { return [regex]::Escape((Num $v $Format)) }
+# and as a part of a pattern for a file that is plain ASCII (every other character as \uXXXX)
+function NumJs([double]$v, [string]$Format = '#,##0') { return [regex]::Escape((Js (Num $v $Format)).Trim('"')) }
 function Open-Live([string]$Path) {
   $app = Start-Xl
   Start-XlWatch
@@ -139,6 +184,9 @@ function Open-MacBranch([string]$Path) {
   return $x
 }
 
+$gpu0 = Get-GpuBusy
+Say-Gpu $gpu0 'at the start of the tests'
+
 $ex = Join-Path $root 'examples'
 $t1 = Join-Path $out 't1-single.xlsm'
 $t2 = Join-Path $out 't2-multi.xlsm'
@@ -154,7 +202,7 @@ try {
   if (-not $SkipBuild -and (Want 'cells')) {
     Say '== build: the page linked with cells'
     foreach ($f in $t5, $t7, $book5) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
-    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\new-book.ps1') -Spec (Join-Path $ex 'live-cells\cells.json') -Out $book5 | Out-Null
+    & $ps51 -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\new-book.ps1') -Spec (Join-Path $ex 'live-cells\cells.json') -Out $book5 | Out-Null
     Check 'a workbook with formulas, names and a table is there' (Test-Path -LiteralPath $book5)
     $r = Build @((Join-Path $ex 'live-cells\index.html'), '-Workbook', $book5, '-Cell', 'E2', '-Width', '560', '-Canvas', '820x600', '-Out', $t5)
     Check 'the page goes into that workbook, next to the table' ($r.Code -eq 0 -and (Test-Path -LiteralPath $t5)) $r.Text
@@ -302,7 +350,7 @@ try {
   $bars = 'document.querySelectorAll("#bars .bar").length'
   $revenue = 'document.getElementById("revenue").textContent'
   Check 'runs after opening, next to the table' ((Wait-State $x 1) -eq 'LIVE')
-  Check 'the page shows a formula cell as Excel shows it' (Wait-For { (Ev $x $revenue) -match '1,620,000' }) (Ev $x $revenue)
+  Check 'the page shows a formula cell as Excel shows it' (Wait-For { (Ev $x $revenue) -match (NumRx 1620000) }) (Ev $x $revenue)
   Check 'the page knows it is linked' ((Ev $x 'xl.live') -eq 'true')
   Check 'its slider stands where the cell is' ((Ev $x 'document.getElementById("qty").value') -eq '"150"') (Ev $x 'document.getElementById("qty").value')
   Check 'a cell is a CSS variable of an element (data-xl-var)' (Wait-For { (Ev $x 'document.querySelector(".meter").style.getPropertyValue("--rate")') -eq '"0.81"' }) (Ev $x 'document.querySelector(".meter").style.getPropertyValue("--rate")')
@@ -312,16 +360,16 @@ try {
   $js = '(function(){var h=document.querySelectorAll("#tbl thead th");return h.length===3&&h[0].textContent===' + (Js $hMonth) + '&&h[1].textContent===' + (Js $hAmount) + '&&h[2].textContent===' + (Js $hQuarter) + '})()'
   Check 'under the headings of the table' ((Ev $x $js) -eq 'true') (Ev $x 'document.querySelector("#tbl thead").textContent')
   $js = '(function(){var r=document.querySelectorAll("#tbl tbody tr")[0],td=r.cells[1],th=document.querySelectorAll("#tbl thead th")[1];return td.textContent+"|"+td.className+"|"+getComputedStyle(td).textAlign+"|"+getComputedStyle(th).textAlign+"|"+getComputedStyle(r.cells[0]).textAlign+"|"+r.__xlRow})()'
-  Check 'its cells read as Excel shows them, numbers on the right' ((Ev $x $js) -match '^"1,250,000\|xl-num\|right\|right\|(left|start)\|11"$') (Ev $x $js)
+  Check 'its cells read as Excel shows them, numbers on the right' ((Ev $x $js) -match ('^"' + (NumRx 1250000) + '\|xl-num\|right\|right\|(left|start)\|11"$')) (Ev $x $js)
   Check 'the script of the page has the same rows as objects by heading (xl.table)' ((Ev $x $bars) -eq '6' -and (Ev $x 'document.querySelectorAll("#bars .bar em")[0].textContent') -match '125') (Ev $x $bars)
   Shot $x '10-cells-open'
 
   # Excel -> page
   $ws.Range('B3').Formula = '200'
-  Check 'a cell is changed in Excel: the page shows the new result of the formula' (Wait-For { (Ev $x $revenue) -match '2,160,000' }) (Ev $x $revenue)
+  Check 'a cell is changed in Excel: the page shows the new result of the formula' (Wait-For { (Ev $x $revenue) -match (NumRx 2160000) }) (Ev $x $revenue)
   Check 'and its slider moved along' ((Ev $x 'document.getElementById("qty").value') -eq '"200"') (Ev $x 'document.getElementById("qty").value')
   $ws.Range('B15').Formula = '2500000'
-  Check 'a changed cell of the table changes the table and the chart of the page' (Wait-For { (Ev $x 'document.querySelectorAll("#tbl tbody tr")[4].cells[1].textContent') -eq '"2,500,000"' -and (Ev $x 'document.querySelectorAll("#bars .bar em")[4].textContent') -match '250' }) (Ev $x 'document.querySelectorAll("#tbl tbody tr")[4].cells[1].textContent')
+  Check 'a changed cell of the table changes the table and the chart of the page' (Wait-For { (Ev $x 'document.querySelectorAll("#tbl tbody tr")[4].cells[1].textContent') -eq ('"' + (Num 2500000) + '"') -and (Ev $x 'document.querySelectorAll("#bars .bar em")[4].textContent') -match '250' }) (Ev $x 'document.querySelectorAll("#tbl tbody tr")[4].cells[1].textContent')
 
   # a filter of Excel
   [void](Ev $x ('(function(){var t=document.createElement("table");t.id="tall";t.setAttribute("data-xl-table",' + (Js $tbl) + ');t.setAttribute("data-xl-filter","off");t.style.display="none";document.body.appendChild(t);return 1})()'))
@@ -338,7 +386,7 @@ try {
   [void](Ev $x '(function(){var e=document.getElementById("price");e.value="20000";e.dispatchEvent(new Event("input",{bubbles:true}));return 1})()')
   Check 'the slider is moved on the page: the cell has the new value' (Wait-For { [double]$ws.Range('B2').Value2 -eq 20000 }) ([string]$ws.Range('B2').Value2)
   Check 'Excel calculated its formula with it' ([double]$ws.Range('B5').Value2 -eq 3600000) ([string]$ws.Range('B5').Value2)
-  Check 'and the result came back to the page' (Wait-For { (Ev $x $revenue) -match '3,600,000' }) (Ev $x $revenue)
+  Check 'and the result came back to the page' (Wait-For { (Ev $x $revenue) -match (NumRx 3600000) }) (Ev $x $revenue)
   [void](Ev $x '(function(){var e=document.getElementById("memo");e.value="=1+1";e.dispatchEvent(new Event("change",{bubbles:true}));return 1})()')
   Check 'a text typed on the page lands in its cell' (Wait-For { [string]$ws.Range('B8').Value2 -eq '=1+1' }) ([string]$ws.Range('B8').Value2)
   Check 'a text from a page never becomes a formula' (-not [bool]$ws.Range('B8').HasFormula)
@@ -368,7 +416,7 @@ try {
   # Excel's goal seek, asked for by the page
   [void](Ev $x 'document.getElementById("seek").click()')
   Check 'a button of the page lets Excel seek a goal (xl.goalSeek): Excel finds the cell value' (Wait-For { [Math]::Abs([double]$ws.Range('B5').Value2 - [double]$ws.Range('B6').Value2) -lt 1 -and [double]$ws.Range('B2').Value2 -ne 20000 }) ([string]$ws.Range('B2').Value2 + ' -> ' + [string]$ws.Range('B5').Value2)
-  Check 'and the page shows the result' (Wait-For { (Ev $x $revenue) -match '2,000,000' -and (Ev $x 'document.getElementById("rate").textContent') -match '100\.0%' }) (Ev $x $revenue)
+  Check 'and the page shows the result' (Wait-For { (Ev $x $revenue) -match (NumRx 2000000) -and (Ev $x 'document.getElementById("rate").textContent') -match (NumRx 1 '0.0%') }) (Ev $x $revenue)
   [void](Ev $x 'xl.goalSeek("B5",1800000,"B2").then(function(f){window.__gs=String(f)},function(e){window.__gs="ERR "+e.message})')
   Check 'the page is told that a value was found' (Wait-For { (Ev $x 'window.__gs') -eq '"true"' -and [Math]::Abs([double]$ws.Range('B2').Value2 - 10000) -lt 0.01 }) ((Ev $x 'window.__gs') + ' ' + [string]$ws.Range('B2').Value2)
   [void](Ev $x 'document.getElementById("up").click()')
@@ -430,7 +478,7 @@ try {
   $ws.Unprotect()
   # a number format changes without any event of Excel: the page hears of it a moment later
   $ws.Range('B5').NumberFormat = '0.00'
-  Check 'a changed number format reaches the page too' (Wait-For { (Ev $x $revenue) -match '1800000\.00' }) (Ev $x $revenue)
+  Check 'a changed number format reaches the page too' (Wait-For { (Ev $x $revenue) -match (NumRx 1800000 '0.00') }) (Ev $x $revenue)
   Shot $x '13-cells-changed'
   $b2 = [double]$ws.Range('B2').Value2
   [void](Ev $x '(function(){var f=document.createElement("iframe");f.srcdoc="<script>try{window.chrome.webview.postMessage(\"xls\\n1\\tB2\\t1"+String.fromCharCode(31)+"1"+String.fromCharCode(30)+"n777\")}catch(e){}<\/script>";document.body.appendChild(f);return 1})()')
@@ -530,7 +578,7 @@ try {
   $sw = [Diagnostics.Stopwatch]::StartNew()
   Check 'a list of 3000 rows is a table of the page' (Wait-For { (Ev $x $bigRows) -eq '3000' } 15000) (Ev $x $bigRows)
   $bigMs = [int]$sw.ElapsedMilliseconds
-  Check 'with the numbers as Excel shows them' ((Ev $x 'document.querySelectorAll("#bigt tbody tr")[2999].cells[3].textContent') -eq '"4,000"') (Ev $x 'document.querySelectorAll("#bigt tbody tr")[2999].cells[3].textContent')
+  Check 'with the numbers as Excel shows them' ((Ev $x 'document.querySelectorAll("#bigt tbody tr")[2999].cells[3].textContent') -eq ('"' + (Num 4000) + '"')) (Ev $x 'document.querySelectorAll("#bigt tbody tr")[2999].cells[3].textContent')
   # for the code the person is busy with keys and mouse all the time
   [void](M $x 'XlHtml_TestInput' @(0))
   Start-Sleep -Milliseconds 300
@@ -587,7 +635,7 @@ try {
   Check 'runs after opening' ((Wait-State $x 1) -eq 'LIVE')
   Check 'the workbook carries the choice' ([string]$x.Wb.Worksheets.Item('xlhtml_data').Cells.Item(1, 5).Value2 -eq 'pic=keep')
   $ws.Range('B3').Formula = '321'
-  Check 'cells and page are linked as ever' (Wait-For { (Ev $x $revenue) -match '3,466,800' }) (Ev $x $revenue)
+  Check 'cells and page are linked as ever' (Wait-For { (Ev $x $revenue) -match (NumRx 3466800) }) (Ev $x $revenue)
   Start-Sleep -Milliseconds 2500
   $x.Wb.Save()
   Start-Sleep -Milliseconds 300
@@ -612,12 +660,12 @@ try {
   $kRev = [regex]::Escape((Js ('t|' + $nm['B5'])))
   $kQty = [regex]::Escape((Js ('v|' + $nm['B3'])))
   $kTbl = [regex]::Escape((Js ('bmrf|' + $tbl)))
-  Check 'with the values the cells have now, under the names the page uses' ($txt -match ($kRev + ':"1\\u001F1\\u001Es1,620,000') -and $txt -match ($kQty + ':"1\\u001F1\\u001En150"')) $txt
+  Check 'with the values the cells have now, under the names the page uses' ($txt -match ($kRev + ':"1\\u001F1\\u001Es' + (NumJs 1620000)) -and $txt -match ($kQty + ':"1\\u001F1\\u001En150"')) $txt
   Check 'and with the table: its rows, and where they are' ($txt -match ($kTbl + ':"7\\u001F3\\u001F\$?A\$?10:\$?C\$?16\\u001F')) ([regex]::Match($txt, ($kTbl + ':"[^"]{0,80}')).Value)
   Check 'the file with the values is clean script text (nothing after its end)' ($txt.StartsWith('window.__xlSnapshot={') -and $txt.EndsWith('};')) ("length " + $txt.Length)
   Check 'the page file loads the values and the link script first' ([IO.File]::ReadAllText($entry) -match 'xl-snapshot\.js"></script><script src="xl-bridge\.js"></script>')
   $ws.Range('B3').Formula = '300'
-  Check 'a cell changes while the page is open in the browser: the values are written again' (Wait-For { (Read-Quiet $snap) -match ($kRev + ':"1\\u001F1\\u001Es3,240,000') } 4000)
+  Check 'a cell changes while the page is open in the browser: the values are written again' (Wait-For { (Read-Quiet $snap) -match ($kRev + ':"1\\u001F1\\u001Es' + (NumJs 3240000)) } 4000)
   $lo = $ws.ListObjects.Item(1)
   [void]$lo.ListRows.Add()
   $ws.Range('A17').Formula = 'm7'; $ws.Range('B17').Formula = '1000000'
@@ -637,8 +685,8 @@ try {
   $dom = Get-BrowserDom (Join-Path $bp 'index.html')
   if (-not $dom) { Say '  skip  no Microsoft Edge on this PC: the page was not opened in a browser' }
   else {
-    Check 'in a browser the page shows the values of the cells' ($dom -match 'id="revenue"[^>]*>3,240,000' -and $dom -match 'id="rate"[^>]*>162\.0%') ([regex]::Match($dom, 'id="revenue"[^>]*>[^<]*').Value)
-    Check 'its table is filled from the table of Excel, numbers as Excel shows them' (([regex]::Matches($dom, '<tr class="xl-row"')).Count -eq 7 -and $dom -match '<td class="xl-num">1,250,000</td>') ("rows: " + ([regex]::Matches($dom, '<tr class="xl-row"')).Count)
+    Check 'in a browser the page shows the values of the cells' ($dom -match ('id="revenue"[^>]*>' + (NumRx 3240000)) -and $dom -match ('id="rate"[^>]*>' + (NumRx 1.62 '0.0%'))) ([regex]::Match($dom, 'id="revenue"[^>]*>[^<]*').Value)
+    Check 'its table is filled from the table of Excel, numbers as Excel shows them' (([regex]::Matches($dom, '<tr class="xl-row"')).Count -eq 7 -and $dom -match ('<td class="xl-num">' + (NumRx 1250000) + '</td>')) ("rows: " + ([regex]::Matches($dom, '<tr class="xl-row"')).Count)
     Check 'its chart is drawn from the table' (([regex]::Matches($dom, 'class="bar"')).Count -eq 7) ("bars: " + ([regex]::Matches($dom, 'class="bar"')).Count)
     Check 'its gauge has the cell as a CSS variable' ($dom -match 'class="meter"[^>]*style="--rate:\s*1\.62') ([regex]::Match($dom, 'class="meter"[^>]*').Value)
     Check 'it says that it is not linked both ways there, and what needs Excel is switched off' ($dom -match 'class="badge off"[^>]*id="mode"|id="mode"[^>]*class="badge off"' -and $dom -match 'id="seek"[^>]*disabled' -and $dom -match 'id="add"[^>]*disabled') ([regex]::Match($dom, '<span[^>]*id="mode"[^>]*>').Value)
@@ -647,7 +695,7 @@ try {
     $inject = '<script>window.__xlSnapshot={' + (Js ('t|' + $nm['B5'])) + ':"1"+String.fromCharCode(31)+"1"+String.fromCharCode(30)+"sOLD"};</script><script src="xl-bridge.js">'
     [IO.File]::WriteAllText((Join-Path $bp 'index-old.html'), $old.Replace('<script src="xl-bridge.js">', $inject), (New-Object Text.UTF8Encoding($false)))
     $dom2 = Get-BrowserDom (Join-Path $bp 'index-old.html')
-    Check 'in a browser the page follows the file with the values (a cell changed in Excel)' ($dom2 -match 'data-xl-sync="\d+"' -and $dom2 -match 'id="revenue"[^>]*>3,240,000') ([regex]::Match($dom2, 'id="revenue"[^>]*>[^<]*').Value)
+    Check 'in a browser the page follows the file with the values (a cell changed in Excel)' ($dom2 -match 'data-xl-sync="\d+"' -and $dom2 -match ('id="revenue"[^>]*>' + (NumRx 3240000))) ([regex]::Match($dom2, 'id="revenue"[^>]*>[^<]*').Value)
   }
 
   Say '== the page linked with cells on a Windows PC without the page engine (WebView2)'
@@ -663,9 +711,9 @@ try {
   Check 'no engine: the still picture of the page is on the sheet' ($shp -and [int]$shp.Visible -ne 0 -and $shp.Width -gt 100)
   $entry = [string](M $x 'XlHtml_Export' @(1))
   $snap = ''; if ($entry) { $snap = Join-Path ([IO.Path]::GetDirectoryName($entry)) 'xl-snapshot.js' }
-  Check 'no engine: the page is written for the browser, with the values of the cells' ($entry -and (Test-Path -LiteralPath $entry) -and (Read-Quiet $snap) -match ($kRev + ':"1\\u001F1\\u001Es1,620,000')) $entry
+  Check 'no engine: the page is written for the browser, with the values of the cells' ($entry -and (Test-Path -LiteralPath $entry) -and (Read-Quiet $snap) -match ($kRev + ':"1\\u001F1\\u001Es' + (NumJs 1620000))) $entry
   $ws.Range('B3').Formula = '300'
-  Check 'no engine: a changed cell reaches the page that is open in the browser' (Wait-For { (Read-Quiet $snap) -match ($kRev + ':"1\\u001F1\\u001Es3,240,000') } 4000)
+  Check 'no engine: a changed cell reaches the page that is open in the browser' (Wait-For { (Read-Quiet $snap) -match ($kRev + ':"1\\u001F1\\u001Es' + (NumJs 3240000)) } 4000)
   $x.Wb.Saved = $true; $x.Wb.Close($false)
   Stop-XlWatch
   Check 'no message box appeared (no engine)' ((Get-XlDialogs).Count -eq 0) ((Get-XlDialogs) -join ' / ')
@@ -820,11 +868,18 @@ try {
   }
 } catch {
   $script:Fails++
-  Say ('  FAIL  the test run stopped: ' + $_.Exception.Message + ' (line ' + $_.InvocationInfo.ScriptLineNumber + ')')
+  $why = [string]$_.Exception.Message
+  # Start-Xl waited two minutes for a build or a test run that has the hidden Excel, and that one is not done
+  if ($why -eq 'XL-BUSY') { $why = 'another build or test run is still using the hidden Excel (XL-BUSY); run the tests again when it has finished' }
+  Say ('  FAIL  the test run stopped: ' + $why + ' (line ' + $_.InvocationInfo.ScriptLineNumber + ')')
   $d = Get-XlDialogs; if ($d.Count -gt 0) { Say ('  Excel: ' + ($d -join ' / ')) }
 } finally {
   Stop-XlWatch
   try { [void](Stop-Xl) } catch {}
+}
+if ($script:Fails -gt 0) {
+  $gpu1 = Get-GpuBusy
+  if ($gpu1.Busy -ge 50) { Say-Gpu $gpu1 'at the end of the tests' } else { Say-Gpu $gpu0 'when the tests started' }
 }
 Say ''
 Say ("{0} checks, {1} failed. Screenshots: {2}" -f $script:Count, $script:Fails, $shots)

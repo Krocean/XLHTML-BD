@@ -19,7 +19,9 @@ XLHTML-BD 에 관심 가져 주셔서 고맙습니다. 목표는 **엑셀 시트
 - 한 PR 에는 한 가지 변경만. 무엇을 왜 바꿨는지, **어떻게 확인했는지**(어느 PC, 어떤 명령, 결과)를 적어 주세요.
 - 올리기 전에 돌려 주세요:
   - `powershell -NoProfile -ExecutionPolicy Bypass -File tests\check-static.ps1` (Excel 없이, 몇 초)
+  - `scripts/js/xl-bridge.js` 나 `examples/live-cells/index.html` 을 고쳤다면 `node tests/js/run.js` (Node.js 만으로, 몇 초. 설치할 패키지 없음)
   - 코드를 고쳤다면 `tests\run-tests.ps1` (화면에 보이지 않는 별도의 Excel 에서, 몇 분)
+- 위의 두 줄(`check-static.ps1`, `tests/js/run.js`)은 올리면 GitHub Actions 에서도 돕니다. `run-tests.ps1` 은 Excel 이 있어야 해서 거기서는 돌지 않습니다.
 
 ## 코드를 고칠 때 꼭 지킬 것
 

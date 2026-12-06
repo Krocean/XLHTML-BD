@@ -106,7 +106,7 @@ Next to a table of an existing workbook:
 powershell -ExecutionPolicy Bypass -File scripts\html2xl.ps1 mypage.html -Workbook report.xlsx -Cell "D2"
 ```
 
-Run it without arguments to see every option. While it builds, Excel runs in a separate window that does not appear on screen, so you can go on using your own Excel. The original workbook is not changed; a new `.xlsm` is written.
+Run it without arguments to see the common options; the full list is the options table of `html2xl.ps1` in [SKILL.md](SKILL.md) (Korean). While it builds, Excel runs in a separate window that does not appear on screen, so you can go on using your own Excel. The original workbook is not changed; a new `.xlsm` is written.
 
 Any HTML goes in: a single file, a folder with CSS, scripts and pictures, a page that uses `fetch` and modules, a web address (`https://…`). On Windows it is drawn by the same engine as Edge.
 
@@ -160,7 +160,7 @@ The HTML sources are in the same folder, and `examples\build-examples.ps1` build
 | Where | What happens |
 |---|---|
 | Excel on Windows (macros allowed) | Runs on the sheet, linked both ways with the cells. `Ctrl+Shift+H` turns it off and on |
-| Excel for Mac | A click on the picture opens the page in the browser, with the cell values of that moment; while the workbook is open it follows the cells. **Values changed in the browser do not come back to Excel** |
+| Excel for Mac (macros allowed) | A click on the picture opens the page in the browser, with the cell values of that moment; while the workbook is open it follows the cells. **Values changed in the browser do not come back to Excel** |
 | Macros off, Excel on the web, phones, print | The still picture |
 
 A received file runs after "Enable Content" is clicked. A file from the internet may first need "Unblock" in its file properties.
@@ -214,7 +214,9 @@ A short description written for AI agents is in [llms.txt](llms.txt).
   - a very deep file inside a page, and a source path given as `\\?\C:\…`
   - the separate Excel ending while it starts (ended from outside): the tool starts another one by itself and goes on
   - a PC that cannot use WebView2, simulated by switching the engine off: the workbook opens without a message, the still picture stays, the file for the browser gets the cell values and follows them
-- Checks that need no Excel (`tests\check-static.ps1`): the scripts parse, the code files are ASCII, the texts of both languages have the same keys, the documents point at files that exist, the three places of the version agree, the workbooks of the repository carry no Office account name and no folder of a PC. They also run in GitHub Actions.
+- Checks that need no Excel (`tests\check-static.ps1`): the scripts parse, the code files are ASCII, the batch file has the line ends cmd.exe wants, no VBA line that only Windows compiles uses a name only the Mac part has (and the other way round), the C# compiles the way the scripts compile it, the texts of both languages have the same keys and the same places for values, the documents point at files and headings that exist, the three places of the version agree, the workbooks of the repository carry no Office account name, no organization name and no folder of a PC. They also run in GitHub Actions.
+- The script that goes into the pages (`scripts\js\xl-bridge.js`) has tests of its own that need only Node.js (`tests\js\run.js`). They run it with stand-ins for the browser and for Excel, so they do not replace a check in a real browser or a real Excel. GitHub Actions runs them on Windows, macOS and Linux.
+- Build time, file size, the first opening of a page with large files and the response of a page that watches many cells are measured with `tests\measure.ps1`.
 - **Windows, not verified**: the tests are scripts operating the page and the cells. These were not run:
   - a PC that really has no WebView2 runtime
   - a PC where macros or Win32 API calls are blocked by policy (Group Policy, Defender ASR). The still picture is expected there, but it was not tried.
@@ -222,6 +224,7 @@ A short description written for AI agents is in [llms.txt](llms.txt).
   - a person using a visible Excel window with mouse and keyboard
   - a page writing while a cell is being edited
   - real printing, and cloud files with AutoSave on
+  - "a large list is read when the person pauses for 0.3 seconds" was checked with simulated input times, not with real keystrokes
   - 32-bit Excel and other versions of Excel (Microsoft 365 subscription, 2016, 2019, 2021)
 - **Mac, not verified on a real Mac**: the Mac code was compiled and run on Windows as far as writing the files and exporting the cell values (tables included), and the page made that way was opened in Edge, where it showed the values and followed them. Opening the browser, the folder access limits of macOS, and Safari were not tried.
 - **Running in place on the sheet on a Mac is an experiment and not part of the tool**: [docs/research/m365-block/README.md](docs/research/m365-block/README.md) (Korean) has the test file and what to look for on a real Mac.

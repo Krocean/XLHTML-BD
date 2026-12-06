@@ -1,5 +1,5 @@
 {
-  "usage": "Usage\n  html2xl.ps1 <HTML file | folder | web address> [...more] [options]\n\nOptions\n  -Out <file.xlsm>       result file (default: next to the HTML file, same name)\n  -Workbook <workbook>   put the page into an existing workbook (the original stays; a new .xlsm is written)\n  -Cell <B2 | Sheet!B2>  where to put it (several: separate with commas)\n  -Canvas <1280x720>     the screen size the page is laid out for (CSS px)\n  -Width / -Height <pt>  size on the sheet (default 720 x by ratio)\n  -Fluid                 no fixed size: the page reflows to its size on the sheet\n  -WholeFolder           take the whole folder of the HTML file along\n  -Page <number>         replace a page that is already in the workbook (with -Workbook)\n  -Link                  always take the cell link files along (automatic when the page uses data-xl, xl.get ...)\n  -NoHint                no hint label on the picture\n  -KeepPicture           keep the still picture as it was built (default: after cells changed it becomes what the page shows, when the workbook is saved, printed or closed)\n  -Open                  open the result when done",
+  "usage": "Usage\n  html2xl.ps1 <HTML file | folder | web address> [...more] [options]\n\nOptions\n  -Out <file.xlsm>       result file (default: next to the HTML file, same name)\n  -Workbook <workbook>   put the page into an existing workbook (the original stays; a new .xlsm is written)\n  -Cell <B2 | Sheet!B2>  where to put it (several: separate with commas)\n  -Canvas <1280x720>     the screen size the page is laid out for (CSS px)\n  -Width / -Height <pt>  size on the sheet (default 720 x by ratio)\n  -Fluid                 no fixed size: the page reflows to its size on the sheet\n  -WholeFolder           take the whole folder of the HTML file along\n  -Page <number>         replace a page that is already in the workbook (with -Workbook)\n  -Link                  always take the cell link files along (automatic when the page uses data-xl, xl.get ...)\n  -NoHint                no hint label on the picture\n  -Hint <text>           this text as the hint label on the picture\n  -KeepPicture           keep the still picture as it was built (default: after cells changed it becomes what the page shows, when the workbook is saved, printed or closed)\n  -SettleMs <ms>         how long to wait after the page is up before its picture is taken (default 1500)\n  -Preview <picture.png> also put the picture of the finished workbook window here\n  -Lang <ko | en>        language of the report (default: the language of the PC)\n  -Open                  open the result when done",
   "step1": "[1/5] Reading the page files",
   "step2": "[2/5] Starting a separate Excel that does not appear on screen",
   "step3": "[3/5] Putting the pages into the workbook",
@@ -20,6 +20,8 @@
   "xlTimeout": "The separate Excel did not become ready in time. Try again in a moment.",
   "xlEnded": "The separate Excel ended at once. Close Excel and run again.",
   "xlBlocked": "The separate Excel shows a question when it starts and waits for an answer. Open Excel once yourself, answer the question, then run this again.",
+  "xlWait": "  Another build is using the separate Excel; waiting for it to finish ({0} seconds at most)",
+  "xlBusy": "Another build is still using the separate Excel. Run this again when it has finished.",
   "foreignMacros": "This workbook already contains other macros, so the code that runs the HTML cannot be added.\nUse a copy saved without macros (.xlsx), or make a new workbook (no -Workbook).",
   "macroFail": "Excel could not run the code (macros may be blocked by policy on this PC): {0}",
   "badSpec": "The workbook description (JSON) could not be read: {0}",
@@ -32,6 +34,7 @@
   "liveOk": "  - Windows check: runs on the sheet (in the place of its picture)",
   "liveOff": "  - Windows check: the page did not come up on the sheet (state: {0}). Details: {1}",
   "liveShift": "  - Windows check: runs, but not where its picture is (screen {0} / picture {1})",
+  "picOff": "  - picture of page {0}: the page could not be captured, so a stand-in picture was used (state: {1}). Excel without macros and Excel for Mac show that stand-in. Run this once more.",
   "noEngine": "  - This PC has no engine for pages on a sheet (WebView2); a stand-in picture was used. On a PC that has the engine the page runs as usual.",
   "macOk": "  - Mac path check (unpacking the files): passed - {0}",
   "macFail": "  - Mac path check (unpacking the files): failed - {0}",

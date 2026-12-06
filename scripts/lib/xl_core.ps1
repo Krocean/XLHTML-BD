@@ -12,6 +12,7 @@ $script:XlScripts = Split-Path -Parent $script:XlLib
 $script:XlHome = Split-Path -Parent $script:XlScripts
 $script:Utf8NoBom = New-Object Text.UTF8Encoding($false)
 $script:XlWatch = $null
+$script:XlLock = $null
 Add-Type -AssemblyName System.Drawing, System.IO.Compression, System.IO.Compression.FileSystem
 if (-not ('DeskKit.Desk' -as [type])) { Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $script:XlScripts 'cs\DeskKit.cs'))) -ReferencedAssemblies System.Drawing }
 
@@ -144,8 +145,45 @@ function New-XlAnchor([string]$Path) {
     Add-ZipText $zip 'xl/worksheets/sheet1.xml' '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>'
   } finally { $zip.Dispose(); $fs.Dispose() }
 }
+# The hidden Excel is one for the PC, and one build at a time has it. A build that started while another was
+# running used to end the Excel of that other build, which then failed ("RPC_E_DISCONNECTED", a call on
+# nothing): two lots of files dropped on html2xl.cmd one after the other, or two agents on one PC. The build
+# that has the hidden Excel keeps a file open that no second process can open. Windows lets the file go when
+# that process ends, however it ends, so a build that died never keeps the next one out.
+# Waits up to $WaitSec for a build that has it. $false: another build still has it.
+function Enter-XlLock([int]$WaitSec = 0) {
+  if ($script:XlLock) { return $true }
+  $dir = Join-Path (Get-XlRoot) 'hd'
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  $told = $false
+  while ($true) {
+    try {
+      if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
+      $script:XlLock = [IO.File]::Open((Join-Path $dir 'in-use.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+      return $true
+    } catch {
+      $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }
+      # 32 = the file is open in another process. Anything else (the folder cannot be written): no waiting,
+      # the build goes on as it did before there was this file.
+      if (($e.HResult -band 0xFFFF) -ne 32) { return $true }
+    }
+    if ($sw.Elapsed.TotalSeconds -ge $WaitSec) { return $false }
+    if (-not $told) { $told = $true; Say (T 'xlWait' $WaitSec) }
+    Start-Sleep -Milliseconds 300
+  }
+}
+function Exit-XlLock {
+  if ($script:XlLock) { try { $script:XlLock.Dispose() } catch {} }
+  $script:XlLock = $null
+}
+# Ends what is left on the hidden desktop, unless another build is using it right now. -KeepLock: this build
+# goes on with a new Excel.
+function Stop-Xl([switch]$KeepLock) {
+  if (-not (Enter-XlLock)) { return 'in use' }
+  try { return (Stop-XlNow) } finally { if (-not $KeepLock) { Exit-XlLock } }
+}
 # Ends what is left on the hidden desktop. Only ever touches processes that own Excel windows there.
-function Stop-Xl {
+function Stop-XlNow {
   $pids = Get-XlPids
   if ($pids.Count -eq 0) { return 'not running' }
   # Excel does not end while the script still holds one of its objects - a workbook, a sheet, a window - in a
@@ -237,7 +275,9 @@ function Start-XlOnce([string]$Exe, [string]$Anchor, [string]$Dir, [int]$WaitSec
 }
 # Starts the hidden Excel and returns its Application object.
 function Start-Xl([int]$WaitSec = 90) {
-  [void](Stop-Xl)
+  # a build that is running is waited for; what a build that is gone left behind is ended
+  if (-not (Enter-XlLock 120)) { throw 'XL-BUSY' }
+  [void](Stop-Xl -KeepLock)
   # what the engine of the Excel before this one left behind
   [void](Clear-XlEngine 6 -EndRest)
   $exe = Find-ExcelExe
@@ -260,7 +300,7 @@ function Start-Xl([int]$WaitSec = 90) {
     if ($r -isnot [string]) { return $r }
     $why = $r
     if ($why -eq 'timeout') { break }
-    [void](Stop-Xl)
+    [void](Stop-Xl -KeepLock)
     Start-Sleep -Milliseconds 700
   }
   if ($why -eq 'ended') { throw 'XL-ENDED' }

@@ -7,3 +7,5 @@ Thumbs.db
 # local tool folders
 .claude/
 .playwright-mcp/
+# the workbook built by the command of the issue form "PC result" (.github/ISSUE_TEMPLATE/pc-result.md)
+xlhtml-try*.xlsm

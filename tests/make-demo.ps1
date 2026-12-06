@@ -13,6 +13,7 @@ param([string]$Out = '', [int]$GifWidth = 960, [int]$Fps = 5, [switch]$KeepFrame
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'scripts\lib\xl_core.ps1')
+Initialize-XlText 'en'   # the texts of the tool (it may say that it waits for another build)
 Initialize-Console
 $env:XLHTML_NOOPEN = '1'
 if (-not $Out) { $Out = Join-Path $root 'assets\demo.gif' }

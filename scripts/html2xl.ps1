@@ -51,6 +51,7 @@ function Convert-XlError($Err) {
   if ($m -eq 'XL-TIMEOUT') { return (T 'xlTimeout') }
   if ($m -eq 'XL-ENDED') { return (T 'xlEnded') }
   if ($m -eq 'XL-BLOCKED') { return (T 'xlBlocked') }
+  if ($m -eq 'XL-BUSY') { return (T 'xlBusy') }
   $where = ''
   try { $where = ' (' + [IO.Path]::GetFileName($Err.InvocationInfo.ScriptName) + ':' + $Err.InvocationInfo.ScriptLineNumber + ')' } catch {}
   return $m + $where
@@ -287,7 +288,7 @@ try {
     $ph.Line.Visible = 0
     $meta = "cw=$pcw;ch=$pch;bg=#ffffff;kind=$($b.Kind);hash=$($b.Hash)"
     $row = Add-PageRows $ds $n $b $meta
-    $p = [pscustomobject]@{ N = $n; B = $b; Sheet = [string]$ws.Name; Cell = [string]$ph.TopLeftCell.Address($false, $false); W = $areaW; H = $areaH; Row = $row; Fluid = ($pcw -eq 0); State = ''; Slow = $false; Png = ''; Keys = 0 }
+    $p = [pscustomobject]@{ N = $n; B = $b; Sheet = [string]$ws.Name; Cell = [string]$ph.TopLeftCell.Address($false, $false); W = $areaW; H = $areaH; Row = $row; Fluid = ($pcw -eq 0); State = ''; Slow = $false; Png = ''; Keys = 0; NoPic = $false }
     [void]$new.Add($p)
     $prev = $p
   }
@@ -350,6 +351,7 @@ try {
     } elseif ($p.State -eq 'no-engine') { $engine = $false }
     if ($shot -ne 'OK' -or -not (Test-Path -LiteralPath $p.Png)) {
       New-XlPlaceholderPng $p.Png ([int]($p.W * 2)) ([int]($p.H * 2)) $p.B.Title
+      $p.NoPic = $true
     }
     try { $win.ScrollRow = $sr; $win.ScrollColumn = $sc; $win.Zoom = $zoom0 } catch {}
   }
@@ -451,6 +453,10 @@ try {
     }
     if ($same) { Say (T 'liveOk') } else { Say (T 'liveShift' ($rect -split '\|')[0] $areaRect); $code = 3 }
   }
+  # The engine is there, and yet a page has the stand-in for its picture: the page did not come up in time,
+  # or its picture could not be taken. The check above can still pass (it looks at the page, not at the
+  # picture), and the build said nothing while Excel without macros shows the stand-in.
+  if ($engine) { foreach ($p in $new) { if ($p.NoPic) { Say (T 'picOff' $p.N $p.State); $code = 3 } } }
   if ($self.StartsWith('OK')) { Say (T 'macOk' $self.Substring(3)) }
   elseif ($self.StartsWith('SKIP')) { Say (T 'macSkip' $self.Substring(5)) }
   elseif ($self -notmatch 'no pages') { Say (T 'macFail' $self); $code = 3 }

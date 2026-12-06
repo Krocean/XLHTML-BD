@@ -33,7 +33,7 @@ Option Explicit
 '  This code changes cells only when a page on the sheet asks for it (window.xl); never anything else.
 ' ---------------------------------------------------------------------------
 
-Public Const XH_VERSION As String = "0.1.0"
+Public Const XH_VERSION As String = "0.1.1"
 Private Const XH_SHEET As String = "xlhtml_data"
 Private Const XH_AREA As String = "htmlarea"
 Private Const XH_FIRST_ROW As Long = 3
@@ -910,8 +910,12 @@ Private Function EnsureFolder(ByVal n As Long) As String
     On Error GoTo Fail
     If n < 1 Or n > mCount Then Exit Function
     If Len(mFolder(n)) > 0 Then
-        EnsureFolder = mFolder(n)
-        Exit Function
+        ' (the files may be gone again: a Mac clears its temporary folder file by file, also while Excel runs)
+        If XhFileExists(mFolder(n) & Sep() & Replace(mEntry(n), "/", Sep())) Then
+            EnsureFolder = mFolder(n)
+            Exit Function
+        End If
+        mFolder(n) = ""
     End If
     root = CacheRoot()
     If Len(root) = 0 Then
@@ -920,7 +924,7 @@ Private Function EnsureFolder(ByVal n As Long) As String
     End If
     d = root & Sep() & "xlhtml_" & mHash(n)
     mark(0) = 49
-    If XhFileExists(d & Sep() & XH_MARK) Then
+    If XhFileExists(d & Sep() & XH_MARK) And XhFileExists(d & Sep() & Replace(mEntry(n), "/", Sep())) Then
         XhWriteBytes d & Sep() & XH_MARK, mark, 1
     Else
         If ExtractTo(n, d, False) < 1 Then Exit Function
@@ -1059,6 +1063,7 @@ End Function
 Private Function CleanText(ByVal s As String) As String
     If InStr(1, s, mRS, vbBinaryCompare) > 0 Then s = Replace(s, mRS, " ")
     If InStr(1, s, mUS, vbBinaryCompare) > 0 Then s = Replace(s, mUS, " ")
+    If InStr(1, s, mGS, vbBinaryCompare) > 0 Then s = Replace(s, mGS, " ")
     CleanText = s
 End Function
 
@@ -1071,7 +1076,8 @@ Private Function CellCode(ByVal v As Variant) As String
         Case vbBoolean
             If v Then CellCode = "b1" Else CellCode = "b0"
         Case vbDate
-            CellCode = "d" & Format$(v, "yyyy-mm-dd\Thh\:nn\:ss")
+            ' from the parts of the date: Format$ writes the year of the calendar Windows is set to (2569 on a Thai PC)
+            CellCode = "d" & Right$("000" & Year(v), 4) & "-" & Right$("0" & Month(v), 2) & "-" & Right$("0" & Day(v), 2) & "T" & Right$("0" & Hour(v), 2) & ":" & Right$("0" & Minute(v), 2) & ":" & Right$("0" & Second(v), 2)
         Case vbError
             CellCode = "x" & ErrText(v)
         Case Else
@@ -2200,10 +2206,16 @@ Private Sub StartPage(ByVal n As Long)
             Exit Sub
         End If
     End If
+    ' The view takes a moment to come (seconds on a slow PC), and Excel answers others meanwhile - the tool that
+    ' builds the workbook asks for the state, the person clicks the picture. Until the view has come or has
+    ' not, the page is one that loads, not one that failed.
+    mState(n) = 1
     If Not WvCreate(n, mBox(n), mBg(n)) Then
+        mState(n) = -1
         LogIt "view-fail " & n & " " & WvWhy
         Exit Sub
     End If
+    mState(n) = -1
     If mStopAsked Then Exit Sub
     WvInject n, READY_JS1 & READY_JS2 & READY_JS3
     DropWatches n
@@ -3650,11 +3662,17 @@ Public Function XlHtml_UpdatePictures() As Long
 End Function
 
 
+' A truth value as the same word on every PC (joined to a text as it is, VBA writes it in the language of
+' Windows: "Wahr", "Vrai", and what reads the text looks for "True").
+Private Function BoolText(ByVal b As Boolean) As String
+    If b Then BoolText = "True" Else BoolText = "False"
+End Function
+
 ' For tests: the state of the still picture of page n.
 Public Function XlHtml_PicState(ByVal n As Long) As String
     On Error Resume Next
     If n < 1 Or n > mCount Then Exit Function
-    XlHtml_PicState = "dirty=" & mPicDirty(n) & " new=" & mPicNew(n) & " busy=" & mPicBusy & " sets=" & mPicSets & " file=" & mPicFile(n)
+    XlHtml_PicState = "dirty=" & BoolText(mPicDirty(n)) & " new=" & BoolText(mPicNew(n)) & " busy=" & mPicBusy & " sets=" & mPicSets & " file=" & mPicFile(n)
 End Function
 
 ' For tests: what this code takes as the time since the person last pressed a key or moved the mouse, in
@@ -3669,7 +3687,7 @@ Public Function XlHtml_TestInput(ByVal ms As Double) As String
         If mWDirty(k) Then cnt = cnt + 1
         If mWCells(k) > XH_BIG Then big = big + 1
     Next k
-    XlHtml_TestInput = "waiting=" & cnt & " large=" & big & " held=" & (mHeldAt > 0)
+    XlHtml_TestInput = "waiting=" & cnt & " large=" & big & " held=" & BoolText(mHeldAt > 0)
 End Function
 
 ' ---- for tests and troubleshooting (Application.Run "XlHtml_Status" ...)
@@ -3678,13 +3696,13 @@ Public Function XlHtml_Status() As String
     Dim s As String, i As Long
     On Error Resume Next
     LoadData
-    s = "xl-html " & XH_VERSION & " pages=" & mCount & " up=" & mUp & " paused=" & mPaused & " engineOff=" & mEngineBad & " host=" & CStr(mHost) & " timer=" & mTickMs & "ms ticks=" & mTicks & " sheet=" & mAreaSheet & " areas=" & mAreaN & " watches=" & mWN & " filters=" & mFiltN & " selects=" & mSelN & " writes=" & mSets & " reads=" & mReads & " cells=" & mReadCells & " pictures=" & mPicSets
+    s = "xl-html " & XH_VERSION & " pages=" & mCount & " up=" & BoolText(mUp) & " paused=" & BoolText(mPaused) & " engineOff=" & BoolText(mEngineBad) & " host=" & CStr(mHost) & " timer=" & mTickMs & "ms ticks=" & mTicks & " sheet=" & mAreaSheet & " areas=" & mAreaN & " watches=" & mWN & " filters=" & mFiltN & " selects=" & mSelN & " writes=" & mSets & " reads=" & mReads & " cells=" & mReadCells & " pictures=" & mPicSets
     If mEngineBad Then s = s & " why=" & WvWhy
     s = s & vbLf & "work in ms: " & XlHtml_Perf() & vbLf
     If mUp Then
         For i = 1 To mCount
             If mHas(i) Then
-                s = s & "page " & i & ": state=" & mState(i) & " shown=" & mShown(i) & " full=" & mFx(i) & "," & mFy(i) & " " & mFw(i) & "x" & mFh(i) & " visible=" & mVx(i) & "," & mVy(i) & " " & mVw(i) & "x" & mVh(i) & " zoom=" & Format$(mZoomF(i), "0.000") & " canvas=" & mCw(i) & "x" & mCh(i) & " kind=" & mKind(i) & " err=[" & mErr(i) & "]" & vbLf
+                s = s & "page " & i & ": state=" & mState(i) & " shown=" & BoolText(mShown(i)) & " full=" & mFx(i) & "," & mFy(i) & " " & mFw(i) & "x" & mFh(i) & " visible=" & mVx(i) & "," & mVy(i) & " " & mVw(i) & "x" & mVh(i) & " zoom=" & Format$(mZoomF(i), "0.000") & " canvas=" & mCw(i) & "x" & mCh(i) & " kind=" & mKind(i) & " err=[" & mErr(i) & "]" & vbLf
             End If
         Next i
     End If

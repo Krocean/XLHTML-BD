@@ -395,7 +395,7 @@
       }
     }
     function draw(rows) {
-      var cols = rows.columns, same = !!cur && cur.columns.join(US) === cols.join(US), r, c, tr, td, o, s, numeric = [];
+      var cols = rows.columns, same = !!cur && cur.columns.join(US) === cols.join(US), r, c, tr, td, o, s, numeric = [], have;
       for (c = 0; c < cols.length; c++) { numeric.push(rows.length > 0 && typeof rows[0][cols[c]] === 'number'); }
       if (!same) {
         head.textContent = '';
@@ -407,14 +407,19 @@
           tr.appendChild(td);
         }
       }
-      while (body.rows.length > rows.length) { body.deleteRow(body.rows.length - 1); }
+      // the rows that are there, as an array: body.rows[r], insertRow and deleteRow count the rows of the table
+      // again after every change, and a list of 10,000 rows took half a second that way
+      have = [].slice.call(body.rows);
+      for (r = have.length; r > rows.length; r--) { body.removeChild(have[r - 1]); }
       for (r = 0; r < rows.length; r++) {
         o = rows[r];
-        tr = body.rows[r];
+        tr = have[r];
         if (!tr || !same) {
-          if (tr) { tr.textContent = ''; } else { tr = body.insertRow(); }
+          if (tr) { tr.textContent = ''; } else { tr = body.appendChild(document.createElement('tr')); }
           tr.className = 'xl-row';
-          for (c = 0; c < cols.length; c++) { tr.insertCell(); }
+          // (__xlOwn: made here, nothing in it to connect; see start)
+          tr.__xlOwn = true;
+          for (c = 0; c < cols.length; c++) { tr.insertCell().__xlOwn = true; }
         }
         tr.__xlRow = o.$row;
         tr.__xlCells = o.$cells;
@@ -547,7 +552,8 @@
       new MutationObserver(function (list) {
         var i, j, n;
         for (i = 0; i < list.length; i++) {
-          for (j = 0; j < list[i].addedNodes.length; j++) { n = list[i].addedNodes[j]; if (n.nodeType === 1) { bind(n); } }
+          // (the rows and cells that a data-xl-table draws are not looked through: thousands of them at once)
+          for (j = 0; j < list[i].addedNodes.length; j++) { n = list[i].addedNodes[j]; if (n.nodeType === 1 && !n.__xlOwn) { bind(n); } }
         }
       }).observe(document.documentElement, { childList: true, subtree: true });
     }

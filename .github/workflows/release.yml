@@ -2,6 +2,8 @@
 # To ship a new version: raise the number in VERSION (and XH_VERSION in scripts/vba/modXlHtml.bas),
 # add a "## <version> — <date>" section at the top of CHANGELOG.md, and push to main.
 # The section becomes the release notes. Nothing happens when that version is already released.
+# No release is made (the run fails and says why) when XH_VERSION is another number than VERSION, or when
+# CHANGELOG.md has no section for the version: a release cannot be taken back without a trace.
 name: release
 
 on:
@@ -13,28 +15,45 @@ on:
 permissions:
   contents: write
 
+# one at a time: two pushes shortly after each other do not both try to create the same release
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
+    # started by hand on another branch: nothing is released from there
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Create the release for VERSION if it is missing
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          ver=$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' VERSION | head -n 1)
+          ver=$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' VERSION | head -n 1 || true)
           if [ -z "$ver" ]; then echo "No x.y.z version found in VERSION"; exit 1; fi
           tag="v$ver"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "$tag is already released; nothing to do."
             exit 0
           fi
+          # The workbooks tell their version from XH_VERSION: it has to be the version that is released.
+          vba=$(grep -oE 'XH_VERSION As String = "[0-9]+\.[0-9]+\.[0-9]+"' scripts/vba/modXlHtml.bas | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1 || true)
+          if [ "$vba" != "$ver" ]; then
+            echo "VERSION says $ver, XH_VERSION in scripts/vba/modXlHtml.bas says '${vba}'. No release was made."
+            exit 1
+          fi
           # Release notes: the CHANGELOG.md section whose heading is "## <ver> ..." (also "## v<ver>" or "## [<ver>]").
           awk -v v="$ver" '
             /^## / { if (found) exit; h = $2; gsub(/^\[|\]$/, "", h); sub(/^v/, "", h); if (h == v) { found = 1; next } }
             found { print }
-          ' CHANGELOG.md > notes.md || true
-          if [ ! -s notes.md ]; then echo "CHANGELOG.md has no section for $ver yet." > notes.md; fi
+          ' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "CHANGELOG.md has no section for $ver (a heading \"## $ver ...\" with text under it). No release was made."
+            exit 1
+          fi
           gh release create "$tag" --target "$GITHUB_SHA" --title "xl-html $ver" --notes-file notes.md

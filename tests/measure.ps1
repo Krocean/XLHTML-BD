@@ -13,7 +13,12 @@ param([string]$Label = 'run', [int]$AssetMB = 12, [int]$Watches = 300, [switch]$
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'scripts\lib\xl_core.ps1')
+Initialize-XlText 'en'   # the texts of the tool (it may say that it waits for another build)
 Initialize-Console
+# The scripts of the tool are started the way their users start them: with Windows PowerShell 5.1. Its place
+# is the same on every Windows; the folder of the PowerShell that runs this ($PSHOME) has no powershell.exe
+# when that is PowerShell 7.
+$ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $env:XLHTML_NOOPEN = '1'
 $out = Join-Path (Get-XlRoot) 'test'
 $dir = Join-Path $out 'measure'
@@ -26,7 +31,7 @@ $ascii = New-Object Text.ASCIIEncoding
 function Build([string[]]$BuildArgs) {
   $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $root 'scripts\html2xl.ps1')) + $BuildArgs
   $sw = [Diagnostics.Stopwatch]::StartNew()
-  $o = & (Join-Path $PSHOME 'powershell.exe') @a
+  $o = & $ps51 @a
   return @{ Code = $LASTEXITCODE; Text = ($o -join "`n"); Sec = [Math]::Round($sw.Elapsed.TotalSeconds, 1) }
 }
 function M($x, [string]$Name, [object[]]$A = @()) { return (Invoke-XlMacro $x.App $x.Wb $Name $A) }
@@ -80,7 +85,7 @@ try {
     $r = Build @((Join-Path $ex 'multi-file'), '-Out', (Join-Path $dir 'multi-file.xlsm'))
     $b['multi-file'] = @{ sec = $r.Sec; code = $r.Code; kb = [Math]::Round((Get-Item -LiteralPath (Join-Path $dir 'multi-file.xlsm')).Length / 1KB) }
     $book = Join-Path $dir 'live-cells.xlsx'
-    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\new-book.ps1') -Spec (Join-Path $ex 'live-cells\cells.json') -Out $book | Out-Null
+    & $ps51 -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\new-book.ps1') -Spec (Join-Path $ex 'live-cells\cells.json') -Out $book | Out-Null
     $r = Build @((Join-Path $ex 'live-cells\index.html'), '-Workbook', $book, '-Cell', 'E2', '-Width', '560', '-Canvas', '820x600', '-Out', (Join-Path $dir 'live-cells.xlsm'))
     $b['live-cells'] = @{ sec = $r.Sec; code = $r.Code; kb = [Math]::Round((Get-Item -LiteralPath (Join-Path $dir 'live-cells.xlsm')).Length / 1KB) }
     foreach ($k in $b.Keys) { Say ("   {0,-16} built in {1,5} s   {2,5} KB   (exit {3})" -f $k, $b[$k].sec, $b[$k].kb, $b[$k].code) }
@@ -203,3 +208,6 @@ $file = Join-Path $out ("measure-$Label.json")
 [IO.File]::WriteAllText($file, ($res | ConvertTo-Json -Depth 6), $script:Utf8NoBom)
 Say ''
 Say "written: $file"
+# a measurement that stopped is not a result: who started this script is told so
+if ($res.error) { exit 1 }
+exit 0
