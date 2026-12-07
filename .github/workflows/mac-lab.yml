@@ -1,0 +1,31 @@
+# Experiments on a real Mac (GitHub-hosted macOS runner). Lives only on the mac-lab branch.
+# Excel for Mac (no Microsoft 365 sign-in) opens workbooks built on Windows; the script clicks the picture of
+# the page and records what happened (screenshots, where the files went).
+name: Mac lab
+
+on:
+  push:
+    branches: [mac-lab]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-lab
+  cancel-in-progress: true
+
+jobs:
+  excel:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Excel for Mac
+        continue-on-error: true
+        run: bash dev/mac-lab/excel.sh lab
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: excel
+          path: lab
