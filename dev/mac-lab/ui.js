@@ -30,6 +30,52 @@ function run(argv) {
       return 'clicked menu: ' + item.name() + ' > ' + entry.name();
     } catch (e) { return 'menu failed: ' + e; }
   }
+  if (mode === 'menu') {
+    // Click a menu entry the way a person does: menu Tools Macro Macros  (each name: start of the title).
+    try {
+      let items = p.menuBars[0].menuBarItems();
+      let hit = null;
+      const path = [];
+      for (const want of argv.slice(1)) {
+        const re = new RegExp('^' + want, 'i');
+        hit = items.find((m) => { try { return re.test(m.name() || ''); } catch (e) { return false; } });
+        if (!hit) return 'menu: no entry "' + want + '" after ' + path.join(' > ') + ' (there: ' + items.map((m) => { try { return m.name(); } catch (e) { return '?'; } }).join(', ').slice(0, 400) + ')';
+        path.push(hit.name());
+        try { items = hit.menus[0].menuItems(); } catch (e) { items = []; }
+      }
+      hit.click();
+      return 'clicked menu: ' + path.join(' > ');
+    } catch (e) { return 'menu failed: ' + e; }
+  }
+  if (mode === 'press') {
+    // Press the first button whose text fits (press '^run$').
+    const re = new RegExp(argv[1], 'i');
+    for (const w of p.windows()) {
+      let els = [];
+      try { els = isDialog(w) ? w.entireContents() : shallow(w); } catch (e) { continue; }
+      for (const el of els) {
+        let role = '', text = '';
+        try { role = el.role(); } catch (e) { continue; }
+        if (role !== 'AXButton') continue;
+        for (const k of ['name', 'title', 'description']) { try { const v = el[k](); if (v && typeof v === 'string') { text = v; break; } } catch (e) { /* none */ } }
+        if (re.test(text)) { el.click(); return 'pressed: ' + text; }
+      }
+    }
+    return 'pressed: nothing';
+  }
+  if (mode === 'texts') {
+    // Every text of the dialogs in full (the message of a macro).
+    for (const w of p.windows()) {
+      if (!isDialog(w)) continue;
+      let els = [];
+      try { els = w.entireContents(); } catch (e) { continue; }
+      for (const el of els) {
+        try { if (el.role() !== 'AXStaticText' && el.role() !== 'AXTextArea' && el.role() !== 'AXTextField') continue; } catch (e) { continue; }
+        for (const k of ['value', 'name', 'title', 'description']) { try { const v = el[k](); if (v && typeof v === 'string') { out.push(v); break; } } catch (e) { /* none */ } }
+      }
+    }
+    return out.join('\n---\n');
+  }
   if (mode === 'macros') {
     // The macro warning of a .pptm with a VBA project: press "Enable Macros" or "Disable Macros" (argv[1]).
     const want = new RegExp('^' + (argv[1] === 'enable' ? 'enable' : 'disable') + ' macros', 'i');

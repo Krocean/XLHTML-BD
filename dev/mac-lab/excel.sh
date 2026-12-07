@@ -43,7 +43,13 @@ defaults write com.microsoft.Excel kSubUIAppCompletedFirstRunSetup1507 -bool tru
 defaults write com.microsoft.autoupdate2 HowToCheck -string Manual
 brew install cliclick >/dev/null 2>&1 && log 'cliclick ready' || log 'cliclick missing'
 
+parts="${LAB_PARTS:-bcd}"
+log "parts: $parts"
+has() { case "$parts" in *"$1"*) return 0 ;; esac; return 1; }
+
 # ---- A. a workbook without macros that carries a Microsoft 365 interactive content block
+#      (run 47868961894: Excel shows "We can't start this feature because it isn't set up properly")
+if has a; then
 log 'A. block-test.xlsx (no macros, one content block)'
 cp "$root/docs/research/m365-block/block-test.xlsx" "$out/block-test.xlsx"
 open -a "$app" "$out/block-test.xlsx"
@@ -55,6 +61,40 @@ ui dump
 sleep 20
 shot a03-20s-later
 ps -axo pid,comm | grep -iE 'excel|webkit|webcontent|addin|webview' | grep -v grep | tee -a "$out/steps.log"
+fi
+
+# Runs a macro the way the troubleshooting text tells a person to: Tools > Macro > Macros, the name, Run.
+# $1 = the macro, $2 = the name of the screenshots, $3 = seconds to wait afterwards
+run_macro() {
+  open -a "$app"; sleep 2
+  log "macro $1 through Tools > Macro > Macros"
+  log "  $(osascript -l JavaScript "$here/ui.js" "$xl" menu Tools Macro Macros 2>&1 | tr '\n' ' ' | cut -c1-500)"
+  sleep 3
+  shot "$2-dialog"
+  ui dump
+  cliclick "t:$1" >>"$out/steps.log" 2>&1
+  sleep 1
+  log "  $(osascript -l JavaScript "$here/ui.js" "$xl" press '^run$' 2>&1 | tr '\n' ' ' | cut -c1-200)"
+  sleep "${3:-8}"
+  shot "$2-after"
+  log "texts of the dialogs after $1:"
+  osascript -l JavaScript "$here/ui.js" "$xl" texts 2>&1 | cut -c1-3000 | tee -a "$out/steps.log" | cat >"$out/$2-texts.txt"
+  ui dump
+}
+where_files() {
+  for base in "$HOME/Library/Containers/com.microsoft.Excel" "$HOME/Library/Group Containers/UBF8T346G9.Office" /private/var/folders "$out"; do
+    find "$base" -name 'xl-snapshot.js' 2>/dev/null | while read -r f; do
+      log "snapshot: $f"
+      ls -la "$(dirname "$f")" | tee -a "$out/steps.log"
+      xattr -l "$(dirname "$f")/index.html" 2>&1 | cut -c1-200 | tee -a "$out/steps.log"
+      cp "$f" "$out/$1" 2>/dev/null
+    done
+  done
+}
+browsers() {
+  log "Safari: $(osascript -e 'tell application "System Events" to get name of every window of process "Safari"' 2>&1 | cut -c1-300)"
+  log "Chrome: $(osascript -e 'tell application "System Events" to get name of every window of process "Google Chrome"' 2>&1 | cut -c1-300)"
+}
 
 # ---- B and C. a workbook with macros and a page linked with cells, macros allowed:
 #      B = built on Windows (html2xl.ps1), C = built on this Mac just now (portable_xlsm.py)
@@ -79,49 +119,71 @@ try_book() {
   # screenshot pixels -> screen points
   sw="$(osascript -e 'tell application "Finder" to get bounds of window of desktop' | awk -F', ' '{print $3}')"
   pt() { awk -v x="$1" -v y="$2" -v pw="$pw" -v sw="$sw" 'BEGIN { s = sw / pw; printf "%d,%d", x * s, y * s }'; }
+  # the first click may only make the window the active one (run 47868961894: nothing happened after one
+  # click): Excel to the front first, and a second click when the first one did nothing
+  open -a "$app"; sleep 3
   click "$(pt $((fl + fw / 2)) $((ft + fh / 2)))" 'the picture of the page'
-  sleep 20
+  sleep 12
   shot "${p}03-after-click"
   log "frontmost: $(front)"
   ui dump
-  log 'where the page files went'
-  for base in "$HOME/Library/Containers/com.microsoft.Excel" "$HOME/Library/Group Containers/UBF8T346G9.Office" /private/var/folders "$out"; do
-    find "$base" -name 'xl-snapshot.js' 2>/dev/null | while read -r f; do
-      log "snapshot: $f"
-      ls -la "$(dirname "$f")" | tee -a "$out/steps.log"
-      cp "$f" "$out/snapshot-1.js" 2>/dev/null
-      cp "$f" "$out/${p}-snapshot-1.js" 2>/dev/null
-    done
-  done
-  log "Safari: $(osascript -e 'tell application "System Events" to get name of every window of process "Safari"' 2>&1 | cut -c1-300)"
-  log "Chrome: $(osascript -e 'tell application "System Events" to get name of every window of process "Google Chrome"' 2>&1 | cut -c1-300)"
-  sleep 5
+  log 'where the page files went (after the first click)'
+  where_files "${p}-snapshot-1.js"
+  if [ ! -f "$out/${p}-snapshot-1.js" ] && [ "$(front)" = "$xl" ]; then
+    click "$(pt $((fl + fw / 2)) $((ft + fh / 2)))" 'the picture of the page, second click'
+    sleep 12
+    shot "${p}03b-after-second-click"
+    log "frontmost: $(front)"
+    ui dump
+    log 'where the page files went (after the second click)'
+    where_files "${p}-snapshot-1.js"
+  fi
+  browsers
+  sleep 4
   shot "${p}04-browser"
-  # can a cell be changed in read-only mode, and does the browser page follow? Back to Excel, a cell left of
-  # the picture (column B, a few rows down), a number, Return.
+  # what the workbook itself says on this Mac (the macro of the troubleshooting text): the files written with
+  # plain VBA, the folder, the log
+  run_macro XlHtml_Check "${p}05-check" 10
+  log "  $(osascript -l JavaScript "$here/ui.js" "$xl" press '^ok$' 2>&1 | tr '\n' ' ')"
+  sleep 2
+  # the same way in, for the browser: the macro a person can run when a click does nothing
+  if [ ! -f "$out/${p}-snapshot-1.js" ]; then
+    run_macro XlHtml_OpenInBrowser "${p}06-open" 14
+    log "frontmost: $(front)"
+    log 'where the page files went (after XlHtml_OpenInBrowser)'
+    where_files "${p}-snapshot-1.js"
+    browsers
+    shot "${p}06-open-browser"
+  fi
+  # can a cell be changed in read-only mode, and does the browser page follow? Back to Excel, cell B3 (left of
+  # the picture: the picture starts at column E, row 2), a number, Return.
   open -a "$app"; sleep 4
-  click "$(pt $((fl - 330)) $((ft + 48)))" 'a cell in column B'
+  click "$(pt $((fl - 124)) $((ft + 23)))" 'cell B3'
   sleep 1
   cliclick t:300 kp:return >>"$out/steps.log" 2>&1
-  sleep 4
-  shot "${p}05-after-typing"
+  sleep 5
+  shot "${p}07-after-typing"
   ui dump
-  find "$HOME/Library/Containers/com.microsoft.Excel" "$HOME/Library/Group Containers/UBF8T346G9.Office" /private/var/folders "$out" -name 'xl-snapshot.js' 2>/dev/null | head -1 | while read -r f; do cp "$f" "$out/snapshot-2.js"; cp "$f" "$out/${p}-snapshot-2.js"; done
-  if [ -f "$out/snapshot-1.js" ] && [ -f "$out/snapshot-2.js" ]; then
-    if cmp -s "$out/snapshot-1.js" "$out/snapshot-2.js"; then log 'snapshot unchanged after typing'; else log 'snapshot CHANGED after typing'; fi
+  log "  $(osascript -l JavaScript "$here/ui.js" "$xl" press '^(ok|cancel)$' 2>&1 | tr '\n' ' ')"
+  where_files "${p}-snapshot-2.js"
+  if [ -f "$out/${p}-snapshot-1.js" ] && [ -f "$out/${p}-snapshot-2.js" ]; then
+    if cmp -s "$out/${p}-snapshot-1.js" "$out/${p}-snapshot-2.js"; then log 'snapshot unchanged after typing'; else log 'snapshot CHANGED after typing'; fi
   fi
   # back to the browser: did the page follow the cell?
   sleep 3
   osascript -e 'tell application "System Events" to set frontmost of (first process whose name is "Safari" or name is "Google Chrome") to true' >>"$out/steps.log" 2>&1
   sleep 3
-  shot "${p}06-browser-again"
+  shot "${p}08-browser-again"
 }
 
 defaults write com.microsoft.Excel VisualBasicMacroExecutionState -string EnabledAll
-log 'B. lab.xlsm (built on Windows), macro setting EnabledAll'
-cp "$here/lab.xlsm" "$out/lab.xlsm"
-try_book "$out/lab.xlsm" b
+if has b; then
+  log 'B. lab.xlsm (built on Windows), macro setting EnabledAll'
+  cp "$here/lab.xlsm" "$out/lab.xlsm"
+  try_book "$out/lab.xlsm" b
+fi
 
+if has c; then
 log 'C. built on this Mac with scripts/portable_xlsm.py'
 log "python3: $(python3 --version 2>&1), Chrome: $(ls -d '/Applications/Google Chrome.app' 2>&1)"
 python3 "$root/scripts/portable_xlsm.py" "$here/page/index.html" --workbook "$here/lab-cells.xlsx" --cell E2 --width 560 --canvas 820x600 --out "$out/mac-built.xlsm" --lang en 2>&1 | tee -a "$out/steps.log"
@@ -130,7 +192,9 @@ if [ -f "$out/mac-built.xlsm" ]; then
 else
   log 'the builder wrote no file'
 fi
+fi
 # the same without a browser on the computer (stand-in picture): does Excel take the file?
+if has d; then
 python3 "$root/scripts/portable_xlsm.py" "$root/examples/sales-dashboard.html" --no-browser --out "$out/mac-built-plain.xlsm" --lang en 2>&1 | tee -a "$out/steps.log"
 if [ -f "$out/mac-built-plain.xlsm" ]; then
   killall "$xl" >/dev/null 2>&1; sleep 6
@@ -141,6 +205,17 @@ if [ -f "$out/mac-built-plain.xlsm" ]; then
   shot d01-plain-opened
   ui dump
 fi
+fi
+
+# ---- last, because a question of macOS may stay on the screen: AppleEvents to Excel itself (after a try to
+#      allow them), which would give the whole status text of the workbook
+log "csrutil: $(csrutil status 2>&1)"
+for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+  log "TCC $db: $(sudo sqlite3 "$db" "CREATE TEMP TABLE t AS SELECT * FROM access WHERE service='kTCCServiceAppleEvents' AND indirect_object_identifier='com.apple.systemevents'; UPDATE t SET indirect_object_identifier='com.microsoft.Excel'; INSERT OR REPLACE INTO access SELECT * FROM t; SELECT client FROM t;" 2>&1 | tr '\n' ' ' | cut -c1-400)"
+done
+( osascript -e 'tell application "Microsoft Excel" to run VB macro "XlHtml_Status"' >"$out/applescript.txt" 2>&1 & pid=$!; sleep 25; kill $pid 2>/dev/null )
+log "AppleScript: $(tr '\n\r' '  ' <"$out/applescript.txt" | cut -c1-1500)"
+shot z01-applescript
 
 log 'sandbox messages of the last minutes'
 log show --last 6m --style compact --predicate '(eventMessage CONTAINS[c] "deny") AND (eventMessage CONTAINS[c] "Excel" OR eventMessage CONTAINS[c] "xl-html")' 2>/dev/null | tail -40 >"$out/sandbox.log"

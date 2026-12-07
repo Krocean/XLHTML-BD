@@ -7,6 +7,10 @@ on:
   push:
     branches: [mac-lab]
   workflow_dispatch:
+    inputs:
+      parts:
+        description: 'parts to run (a content block, b built on Windows, c built on the Mac, d without a browser)'
+        default: 'bcd'
 
 permissions:
   contents: read
@@ -28,6 +32,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Excel for Mac
         continue-on-error: true
+        env:
+          LAB_PARTS: ${{ github.event.inputs.parts || 'c' }}
         run: bash dev/mac-lab/excel.sh lab
       - uses: actions/upload-artifact@v4
         if: always()
