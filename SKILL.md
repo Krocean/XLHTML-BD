@@ -22,7 +22,7 @@ description: HTML과 Excel을 잇는 스킬. (1) 사용자의 내용이나 엑�
 | 보기: 매크로 꺼짐 · 웹 · 휴대폰 · 인쇄 | 정지 그림 |
 
 **어디서 만들었든 같은 파일이다.** Windows 에서 만든 것과 Mac 에서 만든 것은 서로 주고받아도 똑같이 열린다: Windows Excel 에서는 시트 위에서 돌고, Mac Excel 에서는 그림을 누르면 브라우저로 열린다. 다른 것은 만드는 도구가 해 주는 일뿐이다("Mac · Linux 에서 만들기").
-확인한 환경은 Windows 11 의 Excel LTSC 2024(64비트) 하나다. 실제 Mac, 32비트 Excel, 다른 Excel 판, WebView2 가 실제로 없는 PC, 매크로가 정책으로 막힌 PC 는 확인하지 못했다(`README.md` 의 "확인된 것과 아닌 것"). 사용자가 물으면 이대로 말한다.
+확인한 환경은 Windows 11 의 Excel LTSC 2024(64비트) 한 대와, GitHub 의 macOS 러너에 설치한 Excel for Mac 둘이다(macOS 26 Apple Silicon 의 16.115, macOS 15 Intel 의 16.112. Microsoft 365 에 로그인하지 않은 읽기 전용 모드). Mac 에서는 Windows 제작 파일과 Mac 제작 파일 모두 그림을 누르면 Safari 로 열리고 셀을 따라가는 것까지 보았다. Microsoft 365 에 로그인한 Mac, 32비트 Excel, 다른 Excel 판, WebView2 가 실제로 없는 PC, 매크로가 정책으로 막힌 PC 는 확인하지 못했다(`README.md` 의 "확인된 것과 아닌 것"). 사용자가 물으면 이대로 말한다. **0.1.x 로 한국어 Windows 에서 만든 파일은 Mac 에서 컴파일 오류로 멈춘다. Mac 에서도 볼 파일이면 이 판으로 다시 만든다.**
 
 ## 명령
 
@@ -257,7 +257,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<스킬>\scripts\new-book.p
 - 파일을 열면 노란 띠의 **"콘텐츠 사용"**을 눌러야 페이지가 움직인다. 인터넷이나 메일로 받은 파일은 먼저 파일 속성에서 **"차단 해제"**가 필요할 수 있다.
 - `Ctrl+Shift+H` 로 실행을 끄면 그림이 드러나 자리와 크기를 바꿀 수 있고, 다시 누르면 그 자리에서 실행된다.
 - 매크로가 꺼진 Excel, 웹·휴대폰의 Excel, 인쇄물에는 정지 그림이 보인다.
-- Mac 의 Excel 에서는 그림을 누르면 브라우저로 열리고, 거기서 바꾼 값은 엑셀로 돌아오지 않는다. 이 부분은 실제 Mac 에서 확인하지 못했다.
+- Mac 의 Excel 에서는 매크로를 허용(**Enable Macros**)한 뒤 그림을 누르면 브라우저로 열리고, 거기서 바꾼 값은 엑셀로 돌아오지 않는다. 열리지 않으면 도구 > 매크로에서 `XlHtml_Check` 를 돌려 나온 글을 알려 달라고 한다.
 - 페이지가 셀에 값을 쓰면 엑셀의 실행 취소(Ctrl+Z) 기록이 지워진다.
 - 원본 통합 문서는 그대로이고, 결과는 새 `.xlsm` 이다.
 

@@ -16,7 +16,7 @@
 
 - The user wants ordinary cells, formulas, native Excel charts or a plain .xlsx: use a spreadsheet library or skill instead.
 - The page must be live in Excel for the web, on a phone, in print, or with macros switched off: those show a still picture of the page.
-- Values changed on a Mac must come back to Excel: on a Mac a click opens the page in the browser, where it follows the cells but does not write back. Building on a Mac is not possible.
+- Values changed on a Mac must come back to Excel: on a Mac a click opens the page in the browser, where it follows the cells but does not write back.
 
 ## Install as an agent skill
 
@@ -55,7 +55,7 @@ Script (`window.xl`, injected automatically): `xl.get`, `xl.text`, `xl.set`, `xl
 ## Where the result runs
 
 - Excel for Windows with macros allowed: live on the sheet, both ways.
-- Excel for Mac with macros allowed: a click on the picture opens the page in the browser with the current cell values (not verified on a real Mac).
+- Excel for Mac with macros allowed: a click on the picture opens the page in the browser with the current cell values, and the page follows the cells while the workbook is open. Verified on 2026-12-08 in Excel for Mac 16.115 (macOS 26, Apple Silicon) and 16.112 (macOS 15, Intel) with a file built on Windows and a file built on the Mac. A workbook built with 0.1.x on a Korean Windows stops on a Mac with a compile error: build it again with 0.2.0 or later.
 - Macros off, Excel for the web, phones, print: a still picture.
 
 ## Documents

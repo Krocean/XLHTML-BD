@@ -6,6 +6,19 @@
 
 무엇이 얼마나 나아졌는지 숫자로 적어 두면 좋습니다. 예: "확인한 PC 1대 → 3대", "예제 3개 → 5개".
 
+## 0.2.0 — 2026-12-08
+
+**Windows 에서 만든 파일과 Mac 에서 만든 파일이 서로 오가도 똑같이 열립니다.** Mac 에서 만드는 제작기가 생겼고, 한국어 Windows 에서 만든 파일이 Mac 에서 열리지 않던 문제를 실제 Mac 의 Excel 에서 찾아 고쳤습니다. 확인한 환경 1대(Windows) → Windows 1대 + 실제 Mac 두 종류.
+
+- **0.1.x 로 한국어 Windows 에서 만든 파일은 Mac 에서 열리지 않았습니다. 다시 만들어 주세요.** 실제 Excel for Mac 에서 열자마자 "Compile error: Syntax error" 로 멈췄습니다. 매크로 묶음에 통합 문서와 시트의 모듈이 없으면 Excel 이 자기 언어로 이름을 붙여 만들고(한국어 Excel 은 `현재_통합_문서`), Excel for Mac 은 그 이름을 다른 문자표로 읽다 깨뜨립니다. 이제 두 제작기 모두 통합 문서와 모든 시트의 모듈을 영문 이름(`ThisWorkbook`, `Sheet1`, …)으로 넣습니다. 어느 언어의 Excel 에서 저장해도 이름이 그대로입니다. 저장소의 예제 3개도 다시 만들었습니다.
+- **Mac · Linux 에서 만들기(`scripts/portable_xlsm.py`).** Excel 없이 Python 3.9 이상만으로 `.xlsm` 을 씁니다(설치할 것 없음). HTML 한 파일·폴더, 기존 `.xlsx` 의 원하는 셀 자리에 넣기, 셀 연결을 받습니다. Chrome 이나 Edge 가 있으면 화면에 나타나지 않게 띄워 정지 그림을 찍고(셀과 이은 페이지에는 통합 문서에 저장된 셀 값을 채워서), 없으면 임시 그림을 넣습니다. 매크로 묶음은 `scripts/vba` 의 원본으로 그 자리에서 쓰며, Windows 제작기가 넣는 것과 내용이 같습니다(검사가 Windows 자체 기능으로 읽어 비교). 완성한 파일을 Excel 로 열어 확인해 주지는 못하고, 이미 페이지가 든 통합 문서는 고치지 못합니다.
+- **실제 Mac 의 Excel 에서 확인했습니다.** GitHub 의 macOS 러너 두 종류(macOS 26.7 Apple Silicon 의 Excel 16.115, macOS 15.7 Intel 의 Excel 16.112. Microsoft 365 로그인 없는 읽기 전용 모드)에서 화면을 실제로 클릭했습니다. 한국어 Windows 에서 만든 파일과 그 Mac 에서 만든 파일 모두 오류 없이 열렸고, 그림을 한 번 누르자 Safari 가 페이지를 열어 셀 값을 보였습니다. 엑셀에서 수량을 300 으로 바꾸자 페이지가 300개 · 3,240,000원 · 162.0% 로 따라 바뀌었습니다(두 Mac, 두 파일 모두에서 Safari 가 가진 페이지의 글자를 바꾸기 전과 뒤에 읽었습니다). 점검 매크로 `XlHtml_Check` 는 두 Mac 에서 `OK 3 file(s) written with plain VBA and checked` 를 보였습니다. 실험은 `mac-lab` 브랜치의 `dev/mac-lab` 에 있습니다.
+- **연달아 돌린 빌드가 멈추지 않습니다.** 빌드가 끝난 직후 다음 빌드를 시작하면 가끔 `OpenDesktop failed 2` 로 멈췄습니다. 앞선 숨은 Excel 이 정리되기를 기다린 뒤 시작합니다.
+- **검사.** `tests\run-tests.ps1` 177개 → 196개(Python 제작기가 만든 파일을 실제 Excel 이 열어 돌리고, 저장한 뒤에도 모듈 이름이 영문인지 봅니다). `tests\check-static.ps1` 28개 → 29개(저장소의 통합 문서가 영문 모듈 이름을 갖는지). Python 제작기 테스트 17개(`python tests/test_portable_xlsm.py`, GitHub Actions 의 Windows·macOS·Linux 에서 Python 3.9 와 최신판으로 돕니다).
+- **문서.** README·`SKILL.md`·`llms.txt` 에 Mac · Linux 에서 만드는 법과 실제 Mac 에서 확인한 것, `references/how-it-works.md` 에 Python 제작기와 "통합 문서와 시트의 모듈 이름".
+- 확인: Windows 11, Excel LTSC 2024(64비트), Edge WebView2 에서 `tests\run-tests.ps1` 196개 통과(실패 0), `tests\check-static.ps1` 29개, `node tests/js/run.js` 60개, `python tests/test_portable_xlsm.py` 17개 통과. Mac 은 위의 두 러너.
+- 확인하지 못한 것: Microsoft 365 에 로그인한 Mac, 기본 브라우저가 Safari 가 아닌 Mac, 여러 파일을 `fetch`·모듈로 부르는 페이지의 Mac 브라우저 동작, Mac 에서 매크로를 끄고 열었을 때, 사람이 직접 쓰는 것. Windows 쪽은 0.1.1 과 같습니다(PowerShell 7 실제 실행, 다른 언어의 Windows, 32비트 Excel).
+
 ## 0.1.1 — 2026-12-06
 
 **Windows와 Mac 양쪽을 영역별로 훑어 고쳤습니다.** 새 기능은 없습니다. 영역 4개(PowerShell 빌드, VBA, 페이지 스크립트, 테스트·CI)를 따로 감사하고 독립 검토를 한 번 더 받았습니다. 정적 검사 14개 → 28개, 페이지 스크립트 테스트 0개 → 60개(`node tests/js/run.js`, GitHub Actions의 Windows·macOS·Linux에서 돕니다).
