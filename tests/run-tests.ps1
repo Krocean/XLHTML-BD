@@ -18,7 +18,7 @@ Initialize-Console
 $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 # a link of a page that leads elsewhere opens no browser window during the tests
 $env:XLHTML_NOOPEN = '1'
-# -Part single | multi | mac | book | cells | compat | start runs only that part
+# -Part single | multi | mac | book | cells | compat | py | start runs only that part
 function Want([string]$Name) { return (-not $Part -or $Part -eq $Name) }
 $out = Join-Path (Get-XlRoot) 'test'
 $shots = Join-Path $out 'shots'
@@ -836,6 +836,75 @@ try {
   Shot $x '8-book-page2'
   $x.Wb.Saved = $true; $x.Wb.Close($false)
   Stop-XlWatch; [void](Stop-Xl)
+  }
+
+  if (Want 'py') {
+  Say '== a workbook made by the builder in Python (scripts\portable_xlsm.py, for a Mac): the same as one made here'
+  $py = $null
+  foreach ($n in 'python', 'python3', 'py') { if (-not $py) { $c = Get-Command $n -ErrorAction SilentlyContinue; if ($c) { $py = $c.Source } } }
+  if (-not $py) { Say '  note  no Python on this PC: this part was skipped' }
+  else {
+  $bookP = Join-Path $out 't10-book.xlsx'; $tW = Join-Path $out 't10-win.xlsm'; $tP = Join-Path $out 't10-py.xlsm'
+  foreach ($f in $bookP, $tW, $tP) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
+  & $ps51 -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\new-book.ps1') -Spec (Join-Path $ex 'live-cells\cells.json') -Out $bookP | Out-Null
+  $r = Build @((Join-Path $ex 'live-cells\index.html'), '-Workbook', $bookP, '-Cell', 'E2', '-Width', '560', '-Canvas', '820x600', '-Out', $tW)
+  Check 'the builder of Windows makes the workbook to compare with' ($r.Code -eq 0 -and (Test-Path -LiteralPath $tW)) $r.Text
+  $o = & $py (Join-Path $root 'scripts\portable_xlsm.py') (Join-Path $ex 'live-cells\index.html') --workbook $bookP --cell E2 --width 560 --canvas 820x600 --out $tP --lang en
+  Check 'the builder in Python makes its workbook from the same files, without Excel' ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $tP)) ($o -join "`n")
+  # what the page shows: every element linked with a cell, and the rows of the table
+  $digest = 'Array.from(document.querySelectorAll("[data-xl]")).map(function(e){return e.getAttribute("data-xl")+"="+(e.value||e.textContent)}).join(";")+"|rows="+document.querySelectorAll("#tbl tbody tr").length'
+  $got = @{}; $boxes = @{}
+  foreach ($pair in @(@('win', $tW), @('py', $tP))) {
+    $app = Start-Xl
+    Start-XlWatch
+    # (Excel may ask here: a file it has to repair would show a question, which the watch notes and closes)
+    $app.AutomationSecurity = 1
+    $app.EnableEvents = $true
+    $wb = $app.Workbooks.Open($pair[1], 0, $false)
+    try { $app.WindowState = -4137 } catch {}
+    $wb.RunAutoMacros(1)
+    $x = @{ App = $app; Wb = $wb; Win = $wb.Windows.Item(1) }
+    $s = Wait-State $x 1
+    [void](Wait-For { (Ev $x 'document.querySelectorAll("#tbl tbody tr").length') -match '^[1-9]' } 8000)
+    Start-Sleep -Milliseconds 600
+    $got[$pair[0]] = Ev $x $digest
+    $boxes[$pair[0]] = ((M $x 'XlHtml_Rect' @(1)) -split '\|')[0]
+    if ($pair[0] -eq 'py') {
+      $d = Get-XlDialogs
+      Check 'Excel opens it without a question (nothing to repair)' ($d.Count -eq 0) ($d -join ' / ')
+      Check 'its macros compile and answer' ((M $x 'XlHtml_Version') -match '^\d+\.\d+\.\d+$') (M $x 'XlHtml_Version')
+      Check 'its page runs on the sheet' ($s -eq 'LIVE') $s
+      $box = Rect (M $x 'XlHtml_Rect' @(1)); $area = Rect (M $x 'XlHtml_AreaRect' @(1))
+      Check 'the page sits on its picture' (Same $box $area) "box=$box area=$area"
+      $ws = $wb.Worksheets.Item(1)
+      $sh = $ws.Shapes.Item('htmlArea1')
+      Check 'the picture is at its cell, moves with the cells and keeps its size' ([string]$sh.TopLeftCell.Address($false, $false) -eq 'E2' -and [int]$sh.Placement -eq 2) ([string]$sh.TopLeftCell.Address($false, $false) + ' ' + [int]$sh.Placement)
+      Check 'the data sheet is hidden from the list of sheets' ([int]$wb.Worksheets.Item('xlhtml_data').Visible -eq 2)
+      $ws.Range('B2').Value2 = 13500
+      Check 'a cell changed in Excel changes the page' (Wait-For { (Ev $x 'document.querySelector("input[data-xl]").value') -match '13500' }) (Ev $x 'document.querySelector("input[data-xl]").value')
+      [void](Ev $x 'xl.set("B3", 222); 1')
+      Check 'a value set on the page changes the cell' (Wait-For { [double]$ws.Range('B3').Value2 -eq 222 }) ([string]$ws.Range('B3').Value2)
+      Check 'the way of a Mac (files written with plain VBA) works in it' ((M $x 'XlHtml_SelfTest').StartsWith('OK')) (M $x 'XlHtml_SelfTest')
+      Shot $x '10-py-built'
+      [void](M $x 'XlHtml_Stop')
+      $app.DisplayAlerts = $false
+      $wb.Save()
+    } else { $wb.Saved = $true }
+    $wb.Close($false)
+    Stop-XlWatch; $app = $null; $wb = $null; $x = $null
+    [void](Stop-Xl)
+  }
+  Check 'both workbooks show the same on the sheet' ($got['py'].Length -gt 40 -and $got['py'] -eq $got['win']) ("py=" + $got['py'] + " win=" + $got['win'])
+  Check 'and at the same place of the window' ($boxes['py'] -and $boxes['py'] -eq $boxes['win']) ("py=" + $boxes['py'] + " win=" + $boxes['win'])
+  # saved by Excel (the macro project is now compiled, the picture renewed): once more
+  $x = Open-Live $tP
+  Check 'after Excel saved it: opens and runs again' ((Wait-State $x 1) -eq 'LIVE')
+  Check 'and kept what was set (the cells and the page)' (Wait-For { (Ev $x 'document.querySelector("input[data-xl]").value') -match '13500' }) (Ev $x 'document.querySelector("input[data-xl]").value')
+  $d = Get-XlDialogs
+  Check 'still without a question of Excel' ($d.Count -eq 0) ($d -join ' / ')
+  $x.Wb.Saved = $true; $x.Wb.Close($false)
+  Stop-XlWatch; [void](Stop-Xl)
+  }
   }
 
   if (Want 'start') {

@@ -63,6 +63,17 @@ foreach ($pat in '*.bas', '*.cls') {
   }
 }
 Check 'VBA lines have at most 1000 characters' ($bad.Count -eq 0) ($bad -join ' | ')
+# The builder in Python (for a Mac) puts assets\vbaProject.bin into its workbooks: the file has to be made from
+# the sources as they are now (tests\make-vba-asset.ps1 writes it, and the list of marks, again).
+$bad = @(); $marks = @{}
+foreach ($line in ((Read-Text (Join-Path $root 'assets\vbaProject.sources.txt')) -split "`n")) { if ($line -match '^([0-9a-f]{64})\s+(\S+)') { $marks[$Matches[2]] = $Matches[1] } }
+$sha = [Security.Cryptography.SHA256]::Create()
+foreach ($m in 'modXlHtml.bas', 'modXlWv2.bas', 'clsXlEvents.cls') {
+  $t = (Read-Text (Join-Path $root "scripts\vba\$m")) -replace "`r`n", "`n"
+  $h = -join ($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($t)) | ForEach-Object { $_.ToString('x2') })
+  if ($marks[$m] -ne $h) { $bad += $m }
+}
+Check 'assets\vbaProject.bin (for the builder in Python) is made from the VBA sources as they are' ($bad.Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $root 'assets\vbaProject.bin'))) ('changed since: ' + ($bad -join ', ') + ' - run tests\make-vba-asset.ps1')
 # cmd.exe reads a batch file with CR LF line ends; with LF alone it can lose its place in the file. Git gives
 # every other text file LF on every system and leaves batch files as they are: .gitattributes says so.
 $bad = @(); $cmds = Get-Files '*.cmd'
