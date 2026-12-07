@@ -17,8 +17,13 @@ concurrency:
 
 jobs:
   excel:
-    runs-on: macos-latest
-    timeout-minutes: 45
+    # two kinds of Mac: the queue for the arm64 runners can be long, and both are worth knowing
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Excel for Mac
@@ -27,5 +32,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: excel
+          name: excel-${{ matrix.os }}
           path: lab
