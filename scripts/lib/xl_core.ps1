@@ -117,7 +117,10 @@ function Find-ExcelExe {
 }
 function Get-XlMains {
   if (-not [DeskKit.Desk]::Exists($script:XlDesk)) { return @() }
-  return @([DeskKit.Desk]::Windows($script:XlDesk, 0) | Where-Object { $_.Class -eq 'XLMAIN' })
+  # The hidden desktop goes away with the last program on it. Between the look above and this one it can be
+  # gone: the Excel of a build that just finished is ending (seen: a build started right after new-book.ps1
+  # stopped with "OpenDesktop failed 2"). No desktop means no Excel on it.
+  try { return @([DeskKit.Desk]::Windows($script:XlDesk, 0) | Where-Object { $_.Class -eq 'XLMAIN' }) } catch { return @() }
 }
 function Get-XlPids { return @(Get-XlMains | ForEach-Object { $_.Pid } | Select-Object -Unique) }
 # Application object of the hidden Excel (through its sheet window, so it can never be another Excel).
@@ -262,7 +265,8 @@ function Start-XlOnce([string]$Exe, [string]$Anchor, [string]$Dir, [int]$WaitSec
       if ($app.Workbooks.Count -ge 1) { return $app }
     } catch {}
     if (-not (Get-Process -Id $newPid -ErrorAction SilentlyContinue)) { return 'ended' }
-    $open = @([DeskKit.Desk]::Windows($script:XlDesk, $newPid) | Where-Object { $_.Visible -and ($_.Class -eq '#32770' -or $_.Class -eq 'NUIDialog') })
+    $open = @()
+    try { $open = @([DeskKit.Desk]::Windows($script:XlDesk, $newPid) | Where-Object { $_.Visible -and ($_.Class -eq '#32770' -or $_.Class -eq 'NUIDialog') }) } catch {}
     if ($open.Count -eq 0) { $asked = $null; continue }
     foreach ($w in $open) { Close-XlPrompt $w }
     if (-not $asked) { $asked = [Diagnostics.Stopwatch]::StartNew() }
