@@ -54,5 +54,19 @@
   "pickHtml": "Choose the HTML file(s) to put into Excel",
   "askBook": "Put it into an existing Excel file?\n\nYes: choose the Excel file (the original stays; a new .xlsm is written)\nNo: make a new Excel file",
   "pickBook": "Choose the Excel file the HTML goes into",
-  "askCell": "Where should the page go?\n\nFor example D2 (on the sheet that was open) or SheetName!D2\nA page linked with cells belongs on the sheet with its table.\n\nLeave empty for a new sheet."
+  "askCell": "Where should the page go?\n\nFor example D2 (on the sheet that was open) or SheetName!D2\nA page linked with cells belongs on the sheet with its table.\n\nLeave empty for a new sheet.",
+  "pyUsage": "Usage\n  python3 portable_xlsm.py <HTML file | folder | web address> [...more] [options]\n\nFor a computer without Excel for Windows (a Mac, Linux). On Windows use html2xl.ps1.\n\nOptions\n  --out <file.xlsm>       result file (default: next to the HTML file, same name)\n  --workbook <workbook>   put the page into an existing workbook (.xlsx; the original stays, a new .xlsm is written)\n  --cell <B2 | Sheet!B2>  where to put it (several: separate with commas)\n  --canvas <1280x720>     the screen size the page is laid out for (CSS px)\n  --width / --height <pt> size on the sheet (default 720 x by ratio)\n  --fluid                 no fixed size: the page reflows to its size on the sheet\n  --whole-folder          take the whole folder of the HTML file along\n  --link                  always take the cell link files along (automatic when the page uses data-xl, xl.get ...)\n  --no-hint               no hint label on the picture\n  --hint <text>           this text as the hint label on the picture\n  --keep-picture          keep the still picture as it was built\n  --settle-ms <ms>        how long the page gets before its picture is taken (default 1500)\n  --no-browser            do not load the pages in Chrome or Edge (a stand-in picture is used)\n  --lang <ko | en>        language of the report",
+  "pyStep1": "[1/3] Reading the page files",
+  "pyStep2": "[2/3] Loading the pages in a browser that does not appear on screen (picture, colours, cells used)",
+  "pyStep2No": "[2/3] No Chrome or Edge on this computer: the pages are not loaded (stand-in picture)",
+  "pyStep3": "[3/3] Writing the workbook",
+  "pyNoPage": "Replacing one page of a workbook (-Page) needs the Windows builder (html2xl.ps1). Here: build again from the workbook without pages.",
+  "pyNotXlsx": "This builder reads .xlsx workbooks; {0} is not one it can read (an .xls or .xlsb file, a password, or not a workbook). Save it as .xlsx in Excel first.",
+  "pyStrict": "This workbook is saved as \"Strict Open XML\". Save it as an ordinary Excel workbook (.xlsx) first.",
+  "pyHasPages": "This workbook already holds HTML pages. This builder starts from a workbook without pages: use the original workbook (.xlsx), or the Windows builder, which adds and replaces pages.",
+  "pyNoVba": "The macro project that goes into the workbook is missing: {0}\nInstall the skill again (the file comes with it).",
+  "pyNotChecked": "  - This builder does not start Excel: open the file once in Excel to see it. (Excel for Windows: 'Enable Content'; Excel for Mac: 'Enable Macros'.)",
+  "pyNoBrowser": "  - picture: no Chrome or Edge was found, so a stand-in picture is on the sheet, and the cells a page uses were read from its text. Excel for Windows puts the real picture there when the workbook is saved.",
+  "pyPicOff": "  - picture of page {0}: the browser could not take it, so a stand-in picture is on the sheet. Excel for Windows puts the real picture there when the workbook is saved.",
+  "pyNoteMac": "  - In Excel for Windows the page runs on the sheet. In Excel for Mac a click on the picture opens the page in the browser: a page linked with cells opens with the values of that moment and follows the cells while the workbook is open; what is changed in the browser does not come back to Excel."
 }

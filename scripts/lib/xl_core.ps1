@@ -117,7 +117,10 @@ function Find-ExcelExe {
 }
 function Get-XlMains {
   if (-not [DeskKit.Desk]::Exists($script:XlDesk)) { return @() }
-  return @([DeskKit.Desk]::Windows($script:XlDesk, 0) | Where-Object { $_.Class -eq 'XLMAIN' })
+  # The hidden desktop goes away with the last program on it. Between the look above and this one it can be
+  # gone: the Excel of a build that just finished is ending (seen: a build started right after new-book.ps1
+  # stopped with "OpenDesktop failed 2"). No desktop means no Excel on it.
+  try { return @([DeskKit.Desk]::Windows($script:XlDesk, 0) | Where-Object { $_.Class -eq 'XLMAIN' }) } catch { return @() }
 }
 function Get-XlPids { return @(Get-XlMains | ForEach-Object { $_.Pid } | Select-Object -Unique) }
 # Application object of the hidden Excel (through its sheet window, so it can never be another Excel).
@@ -262,7 +265,8 @@ function Start-XlOnce([string]$Exe, [string]$Anchor, [string]$Dir, [int]$WaitSec
       if ($app.Workbooks.Count -ge 1) { return $app }
     } catch {}
     if (-not (Get-Process -Id $newPid -ErrorAction SilentlyContinue)) { return 'ended' }
-    $open = @([DeskKit.Desk]::Windows($script:XlDesk, $newPid) | Where-Object { $_.Visible -and ($_.Class -eq '#32770' -or $_.Class -eq 'NUIDialog') })
+    $open = @()
+    try { $open = @([DeskKit.Desk]::Windows($script:XlDesk, $newPid) | Where-Object { $_.Visible -and ($_.Class -eq '#32770' -or $_.Class -eq 'NUIDialog') }) } catch {}
     if ($open.Count -eq 0) { $asked = $null; continue }
     foreach ($w in $open) { Close-XlPrompt $w }
     if (-not $asked) { $asked = [Diagnostics.Stopwatch]::StartNew() }
@@ -349,7 +353,7 @@ function Invoke-XlMacro($App, $Wb, [string]$Name, [object[]]$MacroArgs = @()) {
 # Writes the VBA project of XLHTML-BD (the text sources in scripts\vba) to a file. The project holds source
 # only; Excel compiles it when the workbook is opened. (Access to the VBA object model is normally blocked,
 # and nothing in this project changes a security setting, so the file format is written directly.)
-function New-XlVbaProject([string]$OutFile, [string]$SrcDir = '') {
+function New-XlVbaProject([string]$OutFile, [string]$SrcDir = '', [int]$CodePage = 0) {
   if (-not ('OleKit.VbaProj' -as [type])) { Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $script:XlScripts 'cs\VbaKit.cs'))) }
   $src = $SrcDir
   if (-not $src) { $src = Join-Path $script:XlScripts 'vba' }
@@ -370,6 +374,8 @@ function New-XlVbaProject([string]$OutFile, [string]$SrcDir = '') {
   # modules in it); the sources themselves are ASCII and read the same in every code page
   $cp = 1252; $lcid = 0x0409
   try { $cp = [Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage; if ($cp -lt 874 -or $cp -gt 1258) { $cp = 1252 } } catch {}
+  # (a project that is made ahead for the builder in Python, assetsbaProject.bin: one fixed code page)
+  if ($CodePage -gt 0) { $cp = $CodePage }
   if ($cp -eq 949) { $lcid = 0x0412 } elseif ($cp -eq 932) { $lcid = 0x0411 } elseif ($cp -eq 936) { $lcid = 0x0804 } elseif ($cp -eq 950) { $lcid = 0x0404 }
   return [OleKit.VbaProj]::Build($OutFile, $src, [string[]]$mods, 'VBAProject', [string[]]$refs, $cp, [uint32]$lcid, [uint32]3, 0, 0, '')
 }
