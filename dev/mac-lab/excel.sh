@@ -141,6 +141,7 @@ try_book() {
   browsers
   sleep 4
   shot "${p}04-browser"
+  page_text "${p}-page-first.txt"
   # what the workbook itself says on this Mac (the macro of the troubleshooting text): the files written with
   # plain VBA, the folder, the log
   # (round 2: the Macros dialog of the menu held the UI scripting for 35 minutes. Only on request.)
@@ -177,6 +178,7 @@ try_book() {
   osascript -e 'tell application "System Events" to set frontmost of (first process whose name is "Safari" or name is "Google Chrome") to true' >>"$out/steps.log" 2>&1
   sleep 3
   shot "${p}08-browser-again"
+  page_text "${p}-page-after-typing.txt"
   # what the workbook says about itself (AppleEvents to Excel: round 2 showed them allowed on the runner)
   open -a "$app"; sleep 3
   name="$(basename "$book")"
@@ -195,7 +197,15 @@ ask() {
   ( osascript -e "tell application \"Microsoft Excel\" to $1" >"$out/$2" 2>&1 & pid=$!; sleep 20; kill $pid 2>/dev/null )
   log "AppleScript [$1]: $(tr '\n\r' '  ' <"$out/$2" | cut -c1-1800)"
 }
+# the text of the page as Safari has it (not a picture of it): $1 = file of the text
+page_text() {
+  ( osascript -e 'tell application "Safari" to get text of front document' >"$out/$1" 2>&1 & pid=$!; sleep 15; kill $pid 2>/dev/null )
+  log "page text in Safari: $(tr '\n\r' '||' <"$out/$1" | cut -c1-700)"
+}
 allow_events() {
+  for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+    log "TCC Safari $db: $(sudo sqlite3 "$db" "CREATE TEMP TABLE t AS SELECT * FROM access WHERE service='kTCCServiceAppleEvents' AND indirect_object_identifier='com.apple.systemevents'; UPDATE t SET indirect_object_identifier='com.apple.Safari'; INSERT OR REPLACE INTO access SELECT * FROM t; SELECT count(*) FROM t;" 2>&1 | tr '\n' ' ' | cut -c1-200)"
+  done
   log "csrutil: $(csrutil status 2>&1)"
   for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
     log "TCC $db: $(sudo sqlite3 "$db" "CREATE TEMP TABLE t AS SELECT * FROM access WHERE service='kTCCServiceAppleEvents' AND indirect_object_identifier='com.apple.systemevents'; UPDATE t SET indirect_object_identifier='com.microsoft.Excel'; INSERT OR REPLACE INTO access SELECT * FROM t; SELECT client FROM access WHERE service='kTCCServiceAppleEvents' AND indirect_object_identifier='com.microsoft.Excel';" 2>&1 | tr '\n' ' ' | cut -c1-400)"
