@@ -80,12 +80,31 @@ Mac 의 Excel 은 VBA 에서 브라우저 화면을 시트에 띄울 방법이 �
 
 한 번 만드는 데 15~18초가 걸립니다(예제 3개, 이 PC). 대부분은 4번(페이지를 띄워 그림 찍기, 5초쯤)과 5번(다시 열어 확인하고 숨은 엑셀을 끝내기, 5초쯤)입니다. 4 MB 파일 3개가 든 12 MB 페이지는 24초입니다. `tests\measure.ps1` 로 다시 잴 수 있습니다.
 
+### Mac · Linux 의 제작기 (`scripts/portable_xlsm.py`)
+
+Excel 이 없는 컴퓨터에서는 Python 으로 같은 파일을 만듭니다. Excel 을 켜는 대신 통합 문서 파일(zip 안의 XML)을 직접 고칩니다.
+
+1. 페이지 파일을 모으는 규칙은 위 1번과 같습니다(같은 규칙을 Python 으로 옮긴 것).
+2. 통합 문서에 더하는 것: 아주 숨긴 시트 `xlhtml_data`(모든 칸이 글자), 페이지 자리의 그림(누르면 `XlHtml_Click` 을 부르는 도형 묶음 `htmlArea번호`), 매크로 묶음. 원본의 셀·수식·표·이름·서식은 바이트 그대로 둡니다.
+3. 매크로 묶음(`vbaProject.bin`)은 `scripts/vba` 의 원본으로 그 자리에서 씁니다. 원본만 담고(컴파일된 코드 없음) Excel 이 통합 문서를 처음 열 때 컴파일합니다. Windows 제작기가 넣는 것과 스트림 내용이 같습니다(검사가 Windows 자체 기능으로 읽어 비교합니다).
+4. Chrome 이나 Edge 가 있으면 창 없이 페이지를 한 번 띄워 배경색과 페이지가 쓰는 셀 목록을 읽고 정지 그림을 찍습니다. 셀과 이은 페이지에는 통합 문서 파일에 저장된 값(Excel 이 마지막으로 계산해 둔 값)을 매크로가 쓰는 것과 같은 형식으로 건네므로, 그림에 숫자와 표가 채워집니다. 표시 형식은 흔한 것(천 단위, 소수, 백분율, 글자 붙임, 날짜)을 따르고, 드문 형식은 그림에서만 맨 숫자로 보입니다.
+5. 브라우저가 없으면 임시 그림을 넣고, 셀 목록은 페이지의 `data-xl…` 속성과 `xl.get("…")` 같은 호출에서 읽습니다.
+
+이 제작기는 완성한 파일을 Excel 로 열어 보지 못합니다. 그래서 같은 페이지를 두 제작기로 만들어 Windows Excel 에서 나란히 여는 검사(`tests\run-tests.ps1 -Part py`)가 따로 있습니다: 물음 없이 열리는지, 매크로가 컴파일되는지, 같은 자리에 같은 내용이 뜨는지, 셀과 페이지가 양쪽으로 이어지는지, Excel 이 저장한 뒤에도 그대로인지.
+
+### 통합 문서와 시트의 모듈 이름
+
+매크로 묶음에는 우리 코드 말고도 통합 문서와 시트마다 하나씩 "문서 모듈"이 있어야 합니다. 묶음에 이것이 없으면 Excel 이 직접 만들면서 **자기 언어로 이름을 붙입니다**. 한국어 Excel 은 통합 문서 모듈을 `현재_통합_문서` 라고 부릅니다. Excel for Mac 은 이 이름을 다른 문자표로 읽다가 깨뜨리고, 파일을 열자마자 "Compile error: Syntax error" 로 멈춥니다(0.1.x 로 한국어 Windows 에서 만든 파일이 실제 Mac 에서 그랬습니다).
+
+그래서 두 제작기 모두 통합 문서와 모든 시트에 영문 코드 이름(`ThisWorkbook`, `Sheet1`, …)을 주고(`workbookPr` / `sheetPr` 의 `codeName`), 같은 이름의 문서 모듈을 묶음에 넣습니다. 이미 영문 코드 이름이 있는 시트는 그대로 둡니다. Excel 은 있는 모듈을 그대로 쓰므로, 어느 언어의 Excel 에서 저장해도 이름이 바뀌지 않습니다.
+
 ## 폴더
 
 ```
 html2xl.cmd              끌어다 놓거나 더블클릭하는 실행 파일
 SKILL.md                 AI 에이전트가 읽는 사용 설명서 (스킬 본체)
-scripts\html2xl.ps1      만들기 도구
+scripts\html2xl.ps1      만들기 도구 (Windows)
+scripts\portable_xlsm.py 만들기 도구 (Mac · Linux, Python 3.9+, Excel 없이)
 scripts\new-book.ps1     통합 문서(.xlsx)를 설명(JSON)에서 만드는 도구
 scripts\star.ps1         처음 쓸 때 저장소 Star 를 한 번 묻는 도구 (사용자가 허락할 때만 누름)
 scripts\vba\             통합 문서에 들어가는 매크로 (modXlHtml, modXlWv2, clsXlEvents)
@@ -98,12 +117,14 @@ tests\run-tests.ps1      숨은 엑셀에서 도는 자동 검사
 tests\measure.ps1        빌드 시간, 파일 크기, 열기, 셀 반응 시간 재기
 tests\check-static.ps1   Excel 없이 도는 검사 (구문, ASCII, 줄 끝, VBA 의 Windows·Mac 갈래, C# 컴파일, 문구, 문서 링크, 판 번호)
 tests\js\run.js          Node.js 만으로 도는 검사 (페이지에 들어가는 xl-bridge.js 를 브라우저와 Excel 의 대역으로 돌림)
+tests\test_portable_xlsm.py  Python 제작기 검사 (만든 통합 문서를 다시 풀어 확인, Excel 없이)
 tests\pages\compat\      검사에 쓰는 페이지 (모듈, fetch, 워커, 한글·공백 이름)
 docs\research\           실험 기록 (도구의 일부가 아님). m365-block: Mac 에서 시트 안에서 돌게 하는 블록
 ```
 
 ## 필요한 것
 
-- 만들 때: Windows, Excel(데스크톱 앱), PowerShell 5.1 (Windows 기본)
+- 만들 때(Windows): Excel(데스크톱 앱), PowerShell 5.1 (Windows 기본)
+- 만들 때(Mac · Linux): Python 3.9 이상. Chrome 이나 Edge 가 있으면 정지 그림까지 찍습니다
 - 볼 때(Windows): Excel(데스크톱 앱) + 매크로 허용 + WebView2 런타임 (Windows 11 과 최신 Windows 10·Office 에 들어 있음). 런타임을 부르는 작은 파일 `WebView2Loader.dll` 은 Office 가 Excel 프로그램 폴더에 넣어 둔 것을 씁니다(확인한 Excel LTSC 2024 에는 있습니다. 다른 판의 Excel 에 있는지는 확인하지 못했습니다). 둘 중 하나가 없으면 그림을 클릭했을 때 브라우저로 열립니다(엔진을 꺼서 이 경로를 확인했고, 런타임이 실제로 없는 PC 에서는 돌려 보지 못했습니다). 확인한 환경은 Excel LTSC 2024 64비트 하나입니다.
 - 볼 때(Mac): Excel for Mac + 매크로 허용

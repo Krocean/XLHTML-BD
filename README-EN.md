@@ -117,6 +117,19 @@ Any HTML goes in: a single file, a folder with CSS, scripts and pictures, a page
 
 When there is no workbook yet to link with, `scripts\new-book.ps1` makes one from a description in JSON (cells, formulas, number formats, names, Excel tables). `examples\live-cells\cells.json` is such a description.
 
+### Building on a Mac or on Linux
+
+No Excel needed: Python 3.9 or later is enough (the `python3` that comes with macOS will do), and there is nothing to install.
+
+```bash
+python3 scripts/portable_xlsm.py mypage.html
+python3 scripts/portable_xlsm.py mypage.html --workbook report.xlsx --cell "D2"
+```
+
+The result is **the same kind of file** the Windows builder makes. Send it to a Windows PC and the page runs on the sheet; bring a file built on Windows to the Mac and it opens the same way. This builder does not start Excel: it writes the workbook file directly. When Chrome or Edge is installed it loads the page once without a window to take the still picture (for a page linked with cells, with the cell values the workbook file holds); without one it puts a stand-in picture, which Excel for Windows replaces with the real page when the workbook is saved there.
+
+What differs from the Windows builder: it cannot open the finished file in Excel to check it (open it once yourself), and it cannot add or replace pages in a workbook that already holds pages (build again from the original `.xlsx`). Options: `python3 scripts/portable_xlsm.py --help`.
+
 ## Linking with cells
 
 Without a script, with one attribute:

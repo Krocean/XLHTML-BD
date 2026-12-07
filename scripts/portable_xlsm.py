@@ -7,7 +7,7 @@
 The result is the same kind of file html2xl.ps1 makes on Windows: the pages travel inside the workbook, run on
 the sheet in Excel on Windows and open with one click in the browser in Excel for Mac. This builder does not
 start Excel. It writes the workbook file directly (the data sheet, the picture on the sheet, the macro project
-of assets/vbaProject.bin); Excel compiles the macros when the workbook is opened. When Chrome or Edge is on
+from the sources in scripts/vba); Excel compiles the macros when the workbook is opened. When Chrome or Edge is on
 the computer the pages are loaded there once, without a window, for their picture, their background colour
 and the cells they use. Python 3.9 or later, nothing to install.
 """
@@ -459,9 +459,9 @@ def html_attr(tag, name):
     return htmllib.unescape(m.group(1)) if m else None
 
 
-def look_at_page(browser, bundle, work, n, css_w, css_h, settle):
+def look_at_page(browser, bundle, work, n, css_w, css_h, settle, values=None):
     """Loads the page once without a window. Returns {'png', 'bg', 'keys', 'err'}; 'png' is None when the
-    picture could not be taken."""
+    picture could not be taken. values(keys) gives the file with the values of the cells for the picture."""
     out = {'png': None, 'bg': None, 'keys': None, 'err': ''}
     folder = Path(tempfile.mkdtemp(prefix=f'page{n}-', dir=work))
     if bundle.kind == 'url':
@@ -488,6 +488,12 @@ def look_at_page(browser, bundle, work, n, css_w, css_h, settle):
                 with contextlib.suppress(ValueError):
                     out['keys'] = [k for k in json.loads(used) if isinstance(k, str) and 3 <= len(k) <= 500]
             out['err'] = html_attr(tag, 'data-xlhtml-err') or ''
+        # the picture shows the cells as the workbook holds them
+        snapshot = values(out['keys']) if values and out['keys'] else None
+        if snapshot:
+            for f in bundle.files:
+                if f['rel'].rsplit('/', 1)[-1] == 'xl-snapshot.js' and not f['full']:
+                    site.joinpath(*f['rel'].split('/')).write_bytes(snapshot)
     shot = folder / 'page.png'
     run_browser(browser_args(browser, folder / 'profile2', css_w, css_h, settle, '--force-device-scale-factor=2',
                              '--screenshot=' + str(shot), address))
@@ -874,47 +880,332 @@ class Book:
             if new != xml:
                 self.p.put(s['part'], new)
 
-    def ascii_code_name(self):
-        """The macro project of this builder is written for names in plain letters: the workbook gets the usual
-        English code name when it has none, or one in other letters (a workbook without macros loses nothing)."""
-        m = re.search(r'<(\w+:)?workbookPr\b([^>]*?)(/?)>', self.xml)
-        if not m:
-            self.xml = insert_child(self.xml, f'<{self.pre}workbookPr codeName="ThisWorkbook"/>',
-                                    {'workbookProtection', 'bookViews', 'sheets'})
-            return
-        attrs = m.group(2)
-        c = re.search(r'\scodeName\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', attrs)
-        if c and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*', c.group(1) or c.group(2) or ''):
-            return
-        if c:
-            attrs = attrs[:c.start()] + attrs[c.end():]
-        self.xml = self.xml[:m.start()] + f'<{m.group(1) or ""}workbookPr codeName="ThisWorkbook"{attrs}{m.group(3)}>' + self.xml[m.end():]
-
     def save(self):
         self.p.put(self.name, self.xml)
 
 
-def ascii_sheet_code_names(book):
-    """Sheets whose code name is in other letters get a plain one (see Book.ascii_code_name)."""
-    used = set()
+# ---- the macro project ----------------------------------------------------------------------------------------
+# A compound file (the container of older Office files) with the sources of scripts/vba, as html2xl.ps1 writes
+# it on Windows (scripts/cs/VbaKit.cs): source only, Excel compiles it when the workbook is opened.
+# It also carries the module of the workbook and of every sheet, under the code names the parts of the workbook
+# are given here, in plain letters. Without them Excel makes these modules itself and names them in its own
+# language (a Korean Excel: the workbook in Korean letters), and Excel for Mac, which reads such a name in
+# another code page, stops at the workbook with "Compile error: Syntax error".
+
+VBA_MODULES = ('modXlHtml.bas', 'modXlWv2.bas', 'clsXlEvents.cls')
+VBA_REFS = (
+    ('VBA', '*\\G{000204EF-0000-0000-C000-000000000046}#4.2#9#C:\\Program Files\\Common Files\\Microsoft Shared\\VBA\\VBA7.1\\VBE7.DLL#Visual Basic For Applications'),
+    ('Excel', '*\\G{00020813-0000-0000-C000-000000000046}#1.9#0#C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE#Microsoft Excel 16.0 Object Library'),
+    ('stdole', '*\\G{00020430-0000-0000-C000-000000000046}#2.0#0#C:\\Windows\\System32\\stdole2.tlb#OLE Automation'),
+    ('Office', '*\\G{2DF8D04C-5BFA-101B-BDE5-00AA0044DE52}#2.0#0#C:\\Program Files\\Common Files\\Microsoft Shared\\OFFICE16\\MSO.DLL#Microsoft Office 16.0 Object Library'),
+)
+VBA_DOC_BASE = {'wb': '0{00020819-0000-0000-C000-000000000046}', 'ws': '0{00020820-0000-0000-C000-000000000046}',
+                'cs': '0{00020821-0000-0000-C000-000000000046}'}
+PLAIN_NAME = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,30}')
+
+
+def ovba_compress(data):
+    """The compression of a stream of a macro project (MS-OVBA 2.4.1)."""
+    out = bytearray(b'\x01')
+    for start in range(0, len(data), 4096):
+        d = data[start:start + 4096]
+        n = len(d)
+        body = bytearray()
+        pos = 0
+        while pos < n:
+            flag_at = len(body)
+            body.append(0)
+            flags = 0
+            for bit in range(8):
+                if pos >= n:
+                    break
+                best = 0
+                at = -1
+                if pos > 0:
+                    bits = 4
+                    while (1 << bits) < pos:
+                        bits += 1
+                    longest = min((0xFFFF >> bits) + 3, n - pos)
+                    size = 3
+                    while size <= longest:
+                        k = d.rfind(d[pos:pos + size], 0, pos + size - 1)
+                        if k < 0:
+                            break
+                        at = k
+                        best = size
+                        size += 1
+                if best >= 3:
+                    token = ((pos - at - 1) << (16 - bits)) | (best - 3)
+                    body += struct.pack('<H', token)
+                    flags |= 1 << bit
+                    pos += best
+                else:
+                    body.append(d[pos])
+                    pos += 1
+            body[flag_at] = flags
+        if len(body) > 4096:
+            out += struct.pack('<H', 0x3FFF) + d.ljust(4096, b'\0')
+        else:
+            out += struct.pack('<H', 0xB000 | (len(body) - 1)) + body
+    return bytes(out)
+
+
+def ovba_decompress(data):
+    """The other way round (used to check what ovba_compress wrote)."""
+    if not data or data[0] != 1:
+        raise ValueError('not a compressed stream of a macro project')
+    out = bytearray()
+    p = 1
+    while p + 1 < len(data):
+        head = struct.unpack_from('<H', data, p)[0]
+        start = p
+        p += 2
+        end = min(len(data), start + (head & 0x0FFF) + 3)
+        if not head & 0x8000:
+            out += data[p:p + 4096]
+            p += 4096
+            continue
+        buf = bytearray()
+        while p < end:
+            flags = data[p]
+            p += 1
+            for bit in range(8):
+                if p >= end:
+                    break
+                if not flags & (1 << bit):
+                    buf.append(data[p])
+                    p += 1
+                    continue
+                token = struct.unpack_from('<H', data, p)[0]
+                p += 2
+                bits = 4
+                while (1 << bits) < len(buf):
+                    bits += 1
+                size = (token & (0xFFFF >> bits)) + 3
+                back = (token >> (16 - bits)) + 1
+                for _ in range(size):
+                    buf.append(buf[-back])
+        out += buf
+    return bytes(out)
+
+
+def ovba_encrypt(data, project_id, seed):
+    """MS-OVBA 2.4.3.2: the form of the three protection values of the PROJECT stream."""
+    key = sum(project_id.encode('ascii')) & 0xFF
+    out = [seed, seed ^ 2, seed ^ key]
+    plain_before, enc_before, enc_before2 = key, seed ^ key, seed ^ 2
+    body = bytes(0x51 + i * 7 for i in range((seed & 6) // 2)) + struct.pack('<I', len(data)) + data
+    for b in body:
+        e = b ^ ((enc_before2 + plain_before) & 0xFF)
+        out.append(e)
+        enc_before2, enc_before, plain_before = enc_before, e, b
+    return ''.join(f'{b:02X}' for b in out)
+
+
+def cfb_bytes(entries):
+    """A compound file (MS-CFB, version 3) of the entries [(path, data)], data None for a storage; a storage
+    stands before what is in it, path parts are joined with '/'."""
+    FREE, END, FATSECT, NONE = 0xFFFFFFFF, 0xFFFFFFFE, 0xFFFFFFFD, 0xFFFFFFFF
+    nodes = [{'name': 'Root Entry', 'kind': 5, 'data': None, 'kids': [], 'left': NONE, 'right': NONE, 'child': NONE, 'red': False}]
+    by_path = {'': 0}
+    for path, data in entries:
+        parent, _, name = path.rpartition('/')
+        if len(name) > 31 or parent not in by_path or path in by_path:
+            raise ValueError('compound file: bad entry ' + path)
+        by_path[path] = len(nodes)
+        nodes[by_path[parent]]['kids'].append(len(nodes))
+        nodes.append({'name': name, 'kind': 1 if data is None else 2, 'data': data, 'kids': [], 'left': NONE, 'right': NONE,
+                      'child': NONE, 'red': False})
+
+    def tree(ids, depth, deepest):
+        # the names of one storage as a search tree; the lowest, incomplete level is red (a red-black tree)
+        if not ids:
+            return NONE
+        mid = len(ids) // 2
+        me = nodes[ids[mid]]
+        me['left'] = tree(ids[:mid], depth + 1, deepest)
+        me['right'] = tree(ids[mid + 1:], depth + 1, deepest)
+        me['red'] = depth == deepest
+        return ids[mid]
+
+    for node in nodes:
+        if node['kids']:
+            # shorter names first, then by their capital letters
+            ids = sorted(node['kids'], key=lambda i: (len(nodes[i]['name'].encode('utf-16-le')), nodes[i]['name'].upper().encode('utf-16-be')))
+            count = len(ids)
+            height = count.bit_length() - 1
+            node['child'] = tree(ids, 0, height if count != (1 << (height + 1)) - 1 else -1)
+
+    mini = bytearray()
+    mini_fat = []
+    big = []
+    for node in nodes:
+        data = node['data']
+        if node['kind'] != 2:
+            continue
+        node['size'] = len(data)
+        if not data:
+            node['start'] = END
+        elif len(data) < 4096:
+            node['start'] = len(mini) // 64
+            count = -(-len(data) // 64)
+            mini_fat += [node['start'] + i + 1 for i in range(count - 1)] + [END]
+            mini += data.ljust(count * 64, b'\0')
+        else:
+            big.append(node)
+    n_dir = -(-len(nodes) // 4)
+    n_mini_fat = -(-len(mini_fat) // 128)
+    n_mini = -(-len(mini) // 512)
+    n_big = sum(-(-n['size'] // 512) for n in big)
+    n_fat = 1
+    while n_fat * 128 < n_fat + n_dir + n_mini_fat + n_mini + n_big:
+        n_fat += 1
+    if n_fat > 109:
+        raise ValueError('compound file: too large')
+    fat = [FATSECT] * n_fat
+    sectors = []
+
+    def chain(data, count):
+        first = len(fat)
+        fat.extend([first + i + 1 for i in range(count - 1)] + [END])
+        sectors.append(bytes(data).ljust(count * 512, b'\0'))
+        return first
+
+    dir_at = chain(b'', n_dir)                    # filled in below, once every start is known
+    mini_fat_at = chain(b''.join(struct.pack('<I', v) for v in mini_fat).ljust(n_mini_fat * 512, b'\xff'), n_mini_fat) if n_mini_fat else END
+    nodes[0]['start'] = chain(mini, n_mini) if n_mini else END
+    nodes[0]['size'] = len(mini)
+    for node in big:
+        node['start'] = chain(node['data'], -(-node['size'] // 512))
+    directory = bytearray()
+    for node in nodes:
+        name = node['name'].encode('utf-16-le')
+        directory += name.ljust(64, b'\0') + struct.pack('<HBB', len(name) + 2, node['kind'], 0 if node['red'] else 1)
+        directory += struct.pack('<III', node['left'], node['right'], node['child']) + bytes(16 + 4 + 8 + 8)
+        directory += struct.pack('<IQ', node.get('start', 0), node.get('size', 0))
+    while len(directory) % 512:
+        directory += bytes(64) + struct.pack('<HBB', 0, 0, 0) + struct.pack('<III', NONE, NONE, NONE) + bytes(16 + 4 + 8 + 8 + 4 + 8)
+    sectors[0] = bytes(directory)
+    head = bytes.fromhex('D0CF11E0A1B11AE1') + bytes(16) + struct.pack('<HHHHH', 0x3E, 3, 0xFFFE, 9, 6) + bytes(6)
+    head += struct.pack('<IIIIIIIII', 0, n_fat, dir_at, 0, 4096, mini_fat_at, n_mini_fat, END, 0)
+    head += b''.join(struct.pack('<I', i) for i in range(n_fat)) + b'\xff' * (4 * (109 - n_fat))
+    fat += [FREE] * (n_fat * 128 - len(fat))
+    return head + b''.join(struct.pack('<I', v) for v in fat) + b''.join(sectors)
+
+
+def vba_project(docs, source_dir=None):
+    """The macro project for a workbook whose parts have the code names of docs: [(name, 'wb' | 'ws' | 'cs')]."""
+    source_dir = Path(source_dir) if source_dir else HOME / 'scripts' / 'vba'
+    modules = []                                   # (name, kind, source): kind 0 module, 1 class, 3 workbook or sheet
+    for name, what in docs:
+        if not PLAIN_NAME.fullmatch(name):
+            raise ValueError('module name not in plain letters: ' + name)
+        modules.append((name, 3, f'Attribute VB_Name = "{name}"\r\nAttribute VB_Base = "{VBA_DOC_BASE[what]}"\r\n'
+                        'Attribute VB_GlobalNameSpace = False\r\nAttribute VB_Creatable = False\r\n'
+                        'Attribute VB_PredeclaredId = True\r\nAttribute VB_Exposed = True\r\n'
+                        'Attribute VB_TemplateDerived = False\r\nAttribute VB_Customizable = True\r\n'))
+    for file in VBA_MODULES:
+        path = source_dir / file
+        if not path.is_file():
+            raise UserError(T('pyNoVba', str(path)))
+        code = path.read_bytes().decode('ascii').replace('\r\n', '\n').replace('\n', '\r\n')
+        name = path.stem
+        if path.suffix == '.bas':
+            modules.append((name, 0, f'Attribute VB_Name = "{name}"\r\n' + code))
+        else:
+            modules.append((name, 1, f'Attribute VB_Name = "{name}"\r\nAttribute VB_Base = "0{{FCFB3D2A-A0FA-1068-A738-08002B3371B5}}"\r\n'
+                            'Attribute VB_GlobalNameSpace = False\r\nAttribute VB_Creatable = False\r\n'
+                            'Attribute VB_PredeclaredId = False\r\nAttribute VB_Exposed = False\r\n'
+                            'Attribute VB_TemplateDerived = False\r\nAttribute VB_Customizable = False\r\n' + code))
+
+    def rec(kind, data=b''):
+        return struct.pack('<HI', kind, len(data)) + data
+
+    def wide(s):
+        return s.encode('utf-16-le')
+
+    d = rec(0x01, struct.pack('<I', 3)) + rec(0x02, struct.pack('<I', 0x0409)) + rec(0x14, struct.pack('<I', 0x0409))
+    d += rec(0x03, struct.pack('<H', 1252)) + rec(0x04, b'VBAProject') + rec(0x05) + rec(0x40) + rec(0x06) + rec(0x3D)
+    d += rec(0x07, struct.pack('<I', 0)) + rec(0x08, struct.pack('<I', 0))
+    d += struct.pack('<HIIH', 0x09, 4, 0x6532A1B4, 0x0C) + rec(0x0C) + rec(0x3C)
+    for name, lib in VBA_REFS:
+        n, l = name.encode('ascii'), lib.encode('ascii')
+        d += rec(0x16, n) + rec(0x3E, wide(name)) + struct.pack('<HII', 0x0D, 4 + len(l) + 6, len(l)) + l + struct.pack('<IH', 0, 0)
+    d += rec(0x0F, struct.pack('<H', len(modules))) + rec(0x13, struct.pack('<H', 0xFFFF))
+    for name, kind, _source in modules:
+        n = name.encode('ascii')
+        d += rec(0x19, n) + rec(0x47, wide(name)) + rec(0x1A, n) + rec(0x32, wide(name)) + rec(0x1C) + rec(0x48)
+        d += rec(0x31, struct.pack('<I', 0)) + rec(0x1E, struct.pack('<I', 0)) + rec(0x2C, struct.pack('<H', 0xFFFF))
+        d += rec(0x21 if kind == 0 else 0x22) + (rec(0x28) if kind == 1 else b'') + rec(0x2B)
+    d += struct.pack('<HI', 0x10, 0)
+
+    project_id = '{' + str(uuid.uuid4()).upper() + '}'
+    p = f'ID="{project_id}"\r\n'
+    for name, kind, _source in modules:
+        p += {0: f'Module={name}\r\n', 1: f'Class={name}\r\n', 3: f'Document={name}/&H00000000\r\n'}[kind]
+    p += 'Name="VBAProject"\r\nHelpContextID="0"\r\nVersionCompatible32="393222000"\r\n'
+    p += f'CMG="{ovba_encrypt(bytes(4), project_id, 0x3A)}"\r\nDPB="{ovba_encrypt(bytes(1), project_id, 0x74)}"\r\n'
+    p += f'GC="{ovba_encrypt(bytes([0xFF]), project_id, 0xAE)}"\r\n'
+    p += '\r\n[Host Extender Info]\r\n&H00000001={3832D640-CF90-11CF-8E43-00A0C911005A};VBE;&H00000000\r\n\r\n[Workspace]\r\n'
+    p += ''.join(f'{name}=0, 0, 0, 0, C\r\n' for name, _kind, _source in modules)
+    names = b''.join(name.encode('ascii') + b'\0' + wide(name) + b'\0\0' for name, _kind, _source in modules) + b'\0\0'
+
+    entries = [('VBA', None), ('VBA/dir', ovba_compress(d)), ('VBA/_VBA_PROJECT', bytes([0xCC, 0x61, 0xFF, 0xFF, 0, 0, 0]))]
+    for name, _kind, source in modules:
+        raw = source.encode('ascii')
+        packed = ovba_compress(raw)
+        if ovba_decompress(packed) != raw:
+            raise ValueError('macro project: the source of ' + name + ' does not come back as it went in')
+        entries.append(('VBA/' + name, packed))
+    entries += [('PROJECT', p.encode('ascii')), ('PROJECTwm', names)]
+    return cfb_bytes(entries)
+
+
+def code_names(book):
+    """Gives the workbook and every sheet a code name in plain letters (one it has in plain letters stays) and
+    returns them for vba_project. A workbook without macros loses nothing: nothing refers to these names."""
+    def with_name(xml, tag, name, before):
+        m = re.search(r'<((?:\w+:)?)' + tag + r'\b([^>]*?)(/?)>', xml)
+        if m:
+            attrs = re.sub(r'\scodeName\s*=\s*(?:"[^"]*"|\'[^\']*\')', '', m.group(2))
+            return xml[:m.start()] + f'<{m.group(1)}{tag} codeName="{name}"{attrs}{m.group(3)}>' + xml[m.end():]
+        root = re.search(r'<((?:\w+:)?)(?:workbook|worksheet|chartsheet)\b[^>]*>', xml)
+        at = root.end()
+        if before:
+            nxt = re.search(r'<(?:\w+:)?(?:' + '|'.join(before) + r')\b', xml[at:])
+            if nxt:
+                at += nxt.start()
+        return xml[:at] + f'<{root.group(1)}{tag} codeName="{name}"/>' + xml[at:]
+
+    book.xml = with_name(book.xml, 'workbookPr', 'ThisWorkbook', ('workbookProtection', 'bookViews', 'sheets'))
+    docs = [('ThisWorkbook', 'wb')]
+    used = {'thisworkbook'}
+    found = []
     for s in book.sheets:
-        if s['part'] in book.p.parts:
-            m = re.search(r'<(?:\w+:)?sheetPr\b[^>]*?\scodeName\s*=\s*["\']([^"\']*)["\']', book.p.text(s['part']))
-            if m:
-                used.add(m.group(1).lower())
-    n = 0
-    for s in book.sheets:
-        if s['part'] not in book.p.parts:
+        what = 'ws' if s['kind'] == REL_SHEET else ('cs' if s['kind'].endswith('/chartsheet') else '')
+        if not what or s['part'] not in book.p.parts:
             continue
         xml = book.p.text(s['part'])
-        m = re.search(r'(<(?:\w+:)?sheetPr\b[^>]*?\scodeName\s*=\s*["\'])([^"\']*)(["\'])', xml)
-        if m and not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*', m.group(2)):
-            while True:
-                n += 1
-                if f'xlsheet{n}' not in used:
-                    break
-            used.add(f'xlsheet{n}')
-            book.p.put(s['part'], xml[:m.start()] + m.group(1) + f'XlSheet{n}' + m.group(3) + xml[m.end():])
+        m = re.search(r'<(?:\w+:)?sheetPr\b[^>]*?\scodeName\s*=\s*["\']([^"\']*)["\']', xml)
+        name = m.group(1) if m else ''
+        if not PLAIN_NAME.fullmatch(name) or name.lower() in used:
+            name = ''
+        used.add(name.lower())
+        found.append([s, xml, name, what])
+    n = 0
+    for item in found:
+        s, xml, name, what = item
+        while not name:
+            n += 1
+            name = ('Chart' if what == 'cs' else 'Sheet') + str(n)
+            if name.lower() in used:
+                name = ''
+        used.add(name.lower())
+        new = with_name(xml, 'sheetPr', name, None)
+        if new != xml:
+            book.p.put(s['part'], new)
+        docs.append((name, what))
+    return docs
 
 
 def text_style(package):
@@ -1041,6 +1332,347 @@ def add_area(package, sheet_part, n, title, png, w_pt, h_pt, col, row, hint, flu
     package.put(drawing, xml[:end] + area + xml[end:])
 
 
+# ---- the cells as the workbook holds them (for the picture of a page linked with cells) -------------------
+# On the sheet (Windows) and in the browser (Mac) the workbook itself tells the page the values of the cells.
+# This builder has no Excel to ask: for the still picture it reads the values the workbook file holds (what
+# Excel last calculated) and writes them the way the code of the workbook would (see ReadCode in modXlHtml.bas).
+# Shown texts follow the usual number formats; an unusual format shows the plain number in the picture only.
+RS, US, GS = '\x1e', '\x1f', '\x1d'
+BUILTIN_FORMATS = {0: 'General', 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 9: '0%', 10: '0.00%', 11: '0.00E+00',
+                   12: '# ?/?', 13: '# ??/??', 14: 'yyyy-mm-dd', 15: 'd-mmm-yy', 16: 'd-mmm', 17: 'mmm-yy', 18: 'h:mm AM/PM',
+                   19: 'h:mm:ss AM/PM', 20: 'h:mm', 21: 'h:mm:ss', 22: 'yyyy-mm-dd h:mm', 37: '#,##0 ;(#,##0)', 38: '#,##0 ;(#,##0)',
+                   39: '#,##0.00;(#,##0.00)', 40: '#,##0.00;(#,##0.00)', 41: '#,##0', 42: '#,##0', 43: '#,##0.00', 44: '#,##0.00',
+                   45: 'mm:ss', 46: '[h]:mm:ss', 47: 'mm:ss.0', 48: '##0.0E+0', 49: '@'}
+DATE_IDS = set(range(14, 23)) | set(range(27, 37)) | set(range(45, 48)) | set(range(50, 59))
+
+
+def xml_value(s):
+    s = htmllib.unescape(s)
+    return re.sub(r'_x([0-9A-Fa-f]{4})_', lambda m: chr(int(m.group(1), 16)), s)
+
+
+def clean_text(s):
+    return re.sub('[\x1d\x1e\x1f\t]', ' ', str(s))
+
+
+def format_sections(fmt):
+    out, cur, i = [], '', 0
+    while i < len(fmt):
+        ch = fmt[i]
+        if ch == '"':
+            j = fmt.find('"', i + 1)
+            j = len(fmt) - 1 if j < 0 else j
+            cur += fmt[i:j + 1]
+            i = j + 1
+            continue
+        if ch == '\\' and i + 1 < len(fmt):
+            cur += fmt[i:i + 2]
+            i += 2
+            continue
+        if ch == ';':
+            out.append(cur)
+            cur = ''
+        else:
+            cur += ch
+        i += 1
+    out.append(cur)
+    return out
+
+
+def is_date_format(fmt):
+    bare = re.sub(r'"[^"]*"|\\.|\[[^\]]*\]', '', fmt)
+    return re.search(r'[ymdhs]', bare, re.I) is not None and 'General' not in fmt
+
+
+def general_text(v):
+    if v == int(v) and abs(v) < 1e11:
+        return str(int(v))
+    s = f'{v:.10g}'
+    return s.upper() if 'e' in s else s
+
+
+def format_number(v, fmt):
+    """A number the way Excel shows it, for the formats most sheets use. None: not one of them."""
+    if not fmt or fmt == 'General':
+        return general_text(v)
+    sections = format_sections(fmt)
+    sec, neg = sections[0], v < 0
+    if v < 0 and len(sections) > 1:
+        sec, v, neg = sections[1], -v, False
+    elif v == 0 and len(sections) > 2:
+        sec = sections[2]
+    before, after, digits, i, seen = '', '', '', 0, False
+    while i < len(sec):
+        ch = sec[i]
+        lit = None
+        if ch == '"':
+            j = sec.find('"', i + 1)
+            j = len(sec) if j < 0 else j
+            lit, i = sec[i + 1:j], j + 1
+        elif ch == '\\' and i + 1 < len(sec):
+            lit, i = sec[i + 1], i + 2
+        elif ch == '_' and i + 1 < len(sec):
+            lit, i = ' ', i + 2
+        elif ch == '*' and i + 1 < len(sec):
+            lit, i = '', i + 2
+        elif ch == '[':
+            j = sec.find(']', i)
+            j = len(sec) - 1 if j < 0 else j
+            m = re.match(r'\[\$([^\-\]]*)', sec[i:j + 1])
+            lit, i = (m.group(1) if m else ''), j + 1
+        elif ch in '0#?.,':
+            digits += ch
+            seen = True
+            i += 1
+            continue
+        elif ch == '%':
+            lit, i = '%', i + 1
+            v *= 100
+        elif ch in 'Ee@' or ch == '/':
+            return None
+        else:
+            lit, i = ch, i + 1
+        if seen:
+            after += lit
+        else:
+            before += lit
+    if not digits:
+        return (before + after) or None
+    while digits.endswith(','):
+        digits, v = digits[:-1], v / 1000
+    whole, _, frac = digits.partition('.')
+    places = len(re.sub(r'[^0#?]', '', frac))
+    text = f'{abs(v):.{places}f}'
+    ipart, _, fpart = text.partition('.')
+    if frac and fpart:
+        keep = len(frac.replace(',', '').rstrip('#'))
+        fpart = fpart[:keep] + fpart[keep:].rstrip('0')
+    need = whole.count('0')
+    ipart = ipart.lstrip('0').rjust(need, '0') if need or ipart.strip('0') else ''
+    if ',' in whole and ipart:
+        ipart = f'{int(ipart):,}'.rjust(0)
+        if len(ipart.replace(',', '')) < need:
+            ipart = ipart.replace(',', '').rjust(need, '0')
+    number = ipart + ('.' + fpart if fpart else '')
+    if neg or (v < 0 and len(sections) == 1):
+        number = '-' + number
+    return before + number + after
+
+
+def serial_date(v):
+    whole = int(v // 1)
+    seconds = int(round((v - whole) * 86400))
+    if seconds >= 86400:
+        whole, seconds = whole + 1, 0
+    # the calendar of Excel counts a 29 February 1900 that never was
+    day = datetime.datetime(1899, 12, 30) + datetime.timedelta(days=whole if whole >= 61 else whole + 1, seconds=seconds)
+    return day
+
+
+class Cells:
+    def __init__(self, package, book):
+        self.p, self.book = package, book
+        self.strings = self.formats = self.xfs = self.names = self.tables = None
+        self.sheets = {}
+
+    def load(self):
+        p = self.p
+        self.strings, self.formats, self.xfs, self.names, self.tables = [], dict(BUILTIN_FORMATS), [], {}, []
+        name = p.find('xl/sharedStrings.xml')
+        if name:
+            for si in re.findall(r'<(?:\w+:)?si\b[^>]*>(.*?)</(?:\w+:)?si\s*>|<(?:\w+:)?si\b[^>]*/>', p.text(name), re.S):
+                si = re.sub(r'<(?:\w+:)?rPh\b.*?</(?:\w+:)?rPh\s*>', '', si, flags=re.S)
+                self.strings.append(''.join(xml_value(t) for t in re.findall(r'<(?:\w+:)?t\b[^>]*>(.*?)</(?:\w+:)?t\s*>', si, re.S)))
+        name = p.find('xl/styles.xml')
+        if name:
+            xml = p.text(name)
+            for m in re.finditer(r'<(?:\w+:)?numFmt\b([^>]*)/?>', xml):
+                i = re.search(r'\bnumFmtId\s*=\s*"(\d+)"', m.group(1))
+                c = re.search(r'\bformatCode\s*=\s*"([^"]*)"', m.group(1))
+                if i and c:
+                    self.formats[int(i.group(1))] = htmllib.unescape(c.group(1))
+            m = re.search(r'<(?:\w+:)?cellXfs\b[^>]*>(.*?)</(?:\w+:)?cellXfs\s*>', xml, re.S)
+            for xf in re.finditer(r'<(?:\w+:)?xf\b([^>]*)', m.group(1) if m else ''):
+                i = re.search(r'\bnumFmtId\s*=\s*"(\d+)"', xf.group(1))
+                self.xfs.append(int(i.group(1)) if i else 0)
+        for m in re.finditer(r'<(?:\w+:)?definedName\b([^>]*)>([^<]*)</', self.book.xml):
+            n = re.search(r'\bname\s*=\s*"([^"]*)"', m.group(1))
+            local = re.search(r'\blocalSheetId\s*=\s*"(\d+)"', m.group(1))
+            if n:
+                self.names[(htmllib.unescape(n.group(1)).lower(), int(local.group(1)) if local else -1)] = htmllib.unescape(m.group(2))
+        for index, s in enumerate(self.book.sheets):
+            if s['kind'] != REL_SHEET or s['part'] not in p.parts:
+                continue
+            for _rid, kind, target, ext in p.rels(s['part']):
+                part = p.find(target) if not ext and kind.endswith('/table') else None
+                if part:
+                    head = re.search(r'<(?:\w+:)?table\b([^>]*)>', p.text(part))
+                    a = dict(re.findall(r'(\w+)\s*=\s*"([^"]*)"', head.group(1))) if head else {}
+                    box = self.box(a.get('ref', ''))
+                    if box:
+                        r1, c1, r2, c2 = box
+                        r2 -= int(a.get('totalsRowCount', '0') or 0)
+                        self.tables.append({'names': {htmllib.unescape(a.get(k, '')).lower() for k in ('name', 'displayName')},
+                                            'sheet': index, 'box': (r1, c1, r2, c2)})
+
+    @staticmethod
+    def box(ref):
+        m = re.fullmatch(r'\$?([A-Za-z]{1,3})\$?(\d{1,7})(?::\$?([A-Za-z]{1,3})\$?(\d{1,7}))?', ref.strip())
+        if not m:
+            return None
+        r1, c1 = int(m.group(2)), col_number(m.group(1))
+        r2, c2 = (int(m.group(4)), col_number(m.group(3))) if m.group(3) else (r1, c1)
+        return min(r1, r2), min(c1, c2), max(r1, r2), max(c1, c2)
+
+    def sheet(self, index):
+        if index not in self.sheets:
+            cells = {}
+            xml = self.p.text(self.book.sheets[index]['part'])
+            for m in re.finditer(r'<(?:\w+:)?c\b([^>]*?)(?:/>|>(.*?)</(?:\w+:)?c\s*>)', xml, re.S):
+                a = dict(re.findall(r'(\w+)\s*=\s*"([^"]*)"', m.group(1)))
+                box = self.box(a.get('r', ''))
+                if not box:
+                    continue
+                body, kind = m.group(2) or '', a.get('t', 'n')
+                v = re.search(r'<(?:\w+:)?v\b[^>]*>(.*?)</(?:\w+:)?v\s*>', body, re.S)
+                raw = xml_value(v.group(1)) if v else None
+                value = None
+                try:
+                    if kind == 's' and raw is not None:
+                        value = ('s', self.strings[int(raw)])
+                    elif kind == 'inlineStr':
+                        value = ('s', ''.join(xml_value(t) for t in re.findall(r'<(?:\w+:)?t\b[^>]*>(.*?)</(?:\w+:)?t\s*>', body, re.S)))
+                    elif kind == 'str' and raw is not None:
+                        value = ('s', raw)
+                    elif kind == 'b' and raw is not None:
+                        value = ('b', raw.strip() in ('1', 'true'))
+                    elif kind == 'e' and raw is not None:
+                        value = ('x', raw)
+                    elif raw is not None and raw.strip() != '':
+                        value = ('n', float(raw))
+                except (ValueError, IndexError):
+                    value = None
+                if value and not (value[0] == 's' and value[1] == ''):
+                    cells[(box[0], box[1])] = (value[0], value[1], int(a.get('s', '0') or 0))
+            self.sheets[index] = cells
+        return self.sheets[index]
+
+    def resolve(self, addr, page_sheet, depth=0):
+        """An address the way a page writes it -> (index of the sheet, (row1, col1, row2, col2)), or None."""
+        addr = addr.strip()
+        if not addr or len(addr) > 400 or depth > 3:
+            return None
+        k = addr.rfind('!')
+        if k > 0:
+            name = addr[:k]
+            if len(name) > 2 and name[0] == "'" and name[-1] == "'":
+                name = name[1:-1].replace("''", "'")
+            index = self.book.sheet_index(name)
+            box = self.box(addr[k + 1:])
+            return (index, box) if index >= 0 and box and self.book.sheets[index]['kind'] == REL_SHEET else None
+        box = self.box(addr)
+        if box:
+            return page_sheet, box
+        low = addr.lower()
+        target = self.names.get((low, page_sheet)) or self.names.get((low, -1))
+        if target:
+            return self.resolve(target, page_sheet, depth + 1) if '!' in target else None
+        for t in self.tables:
+            if low in t['names']:
+                return t['sheet'], t['box']
+        return None
+
+    def region(self, index, box):
+        """The whole list around a cell: its table, or the block of filled cells it is in."""
+        r1, c1, r2, c2 = box
+        for t in self.tables:
+            b = t['box']
+            if t['sheet'] == index and b[0] <= r1 <= b[2] and b[1] <= c1 <= b[3]:
+                return b
+        if (r1, c1) != (r2, c2):
+            return box
+        cells = self.sheet(index)
+        grown = True
+        while grown and (r2 - r1) < 5000 and (c2 - c1) < 500:
+            grown = False
+            if r1 > 1 and any((r1 - 1, c) in cells for c in range(max(1, c1 - 1), c2 + 2)):
+                r1, grown = r1 - 1, True
+            if any((r2 + 1, c) in cells for c in range(max(1, c1 - 1), c2 + 2)):
+                r2, grown = r2 + 1, True
+            if c1 > 1 and any((r, c1 - 1) in cells for r in range(max(1, r1 - 1), r2 + 2)):
+                c1, grown = c1 - 1, True
+            if any((r, c2 + 1) in cells for r in range(max(1, r1 - 1), r2 + 2)):
+                c2, grown = c2 + 1, True
+        return r1, c1, r2, c2
+
+    def codes(self, cell):
+        """(the value, the shown text) of a cell, as the codes the page script reads."""
+        if cell is None:
+            return 'e', 's'
+        kind, value, style = cell
+        if kind == 's':
+            return 's' + clean_text(value), 's' + clean_text(value)
+        if kind == 'b':
+            return ('b1', 'sTRUE') if value else ('b0', 'sFALSE')
+        if kind == 'x':
+            return 'x' + clean_text(value), 's' + clean_text(value)
+        fid = self.xfs[style] if style < len(self.xfs) else 0
+        fmt = self.formats.get(fid, 'General')
+        plain = general_text(value)
+        if fid in DATE_IDS or (fid not in BUILTIN_FORMATS and is_date_format(fmt)) or (fid in BUILTIN_FORMATS and fid >= 14 and is_date_format(fmt)):
+            try:
+                day = serial_date(value)
+            except (OverflowError, ValueError):
+                return 'n' + plain, 's' + plain
+            text = f'{day:%Y-%m-%d}' if value == int(value) else (f'{day:%H:%M:%S}' if value < 1 else f'{day:%Y-%m-%d %H:%M}')
+            return f'd{day:%Y-%m-%dT%H:%M:%S}', 's' + text
+        number = repr(value) if value != int(value) or abs(value) >= 1e15 else str(int(value))
+        shown = None
+        with contextlib.suppress(Exception):
+            shown = format_number(value, fmt)
+        return 'n' + number, 's' + clean_text(shown if shown is not None else plain)
+
+    def code(self, key, page_sheet):
+        """What the workbook would answer for one "<how>|<cells>" of a page; None when it cannot be told here."""
+        if self.strings is None:
+            self.load()
+        mode, _, addr = key.partition('|')
+        found = self.resolve(addr, page_sheet)
+        if not found:
+            return None
+        index, box = found
+        if 'r' in mode:
+            box = self.region(index, box)
+        r1, c1, r2, c2 = box
+        nr, nc = r2 - r1 + 1, c2 - c1 + 1
+        if nr * nc > 20000:
+            return None
+        cells = self.sheet(index)
+        head = f'{nr}{US}{nc}'
+        if 'm' in mode:
+            address = f'{col_name(c1)}{r1}' + ('' if (r1, c1) == (r2, c2) else f':{col_name(c2)}{r2}')
+            head += f"{US}{address}{US}{clean_text(self.book.sheets[index]['name'])}{US}{r1}{US}"
+        vrows, trows = [head], [head]
+        for r in range(r1, r2 + 1):
+            pair = [self.codes(cells.get((r, c))) for c in range(c1, c2 + 1)]
+            vrows.append(US.join(p[0] for p in pair))
+            trows.append(US.join(p[1] for p in pair))
+        vcode, tcode = RS.join(vrows), RS.join(trows)
+        if 'b' in mode:
+            return vcode + GS + tcode
+        return tcode if 't' in mode else vcode
+
+    def snapshot(self, keys, page_sheet):
+        """The file xl-snapshot.js for a page: the values of the cells it uses."""
+        out = {}
+        for key in keys:
+            with contextlib.suppress(Exception):
+                code = self.code(key, page_sheet)
+                if code is not None:
+                    out[key] = code
+        return ('window.__xlSnapshot=' + json.dumps(out, ensure_ascii=True, separators=(',', ':')) + ';').encode('ascii') if out else None
+
+
 def check_xml(package, names):
     for name in names:
         if name in package.parts:
@@ -1141,9 +1773,9 @@ def build(args):
         raise UserError(T('pyHasPages'))
     if package.find('xl/vbaProject.bin') or any(kind == REL_VBA for _i, kind, _t, _e in package.rels(book.name)):
         raise UserError(T('foreignMacros'))
-    vba = HOME / 'assets' / 'vbaProject.bin'
-    if not vba.is_file():
-        raise UserError(T('pyNoVba', str(vba)))
+    for file in VBA_MODULES:
+        if not (HOME / 'scripts' / 'vba' / file).is_file():
+            raise UserError(T('pyNoVba', str(HOME / 'scripts' / 'vba' / file)))
     start = book.active_index()
     hint = '' if args.no_hint else (args.hint or T('hint'))
 
@@ -1186,6 +1818,7 @@ def build(args):
     browser = None if args.no_browser else chrome_path()
     say(T('pyStep2') if browser else T('pyStep2No'))
     looks = []
+    cells_of_book = Cells(package, book)
     # (a browser's helper processes can hold a file of its profile for a moment after it has ended: a folder
     # that cannot be removed is left behind instead of failing the build)
     work = tempfile.mkdtemp(prefix='xlhtml-')
@@ -1196,7 +1829,8 @@ def build(args):
             css_h = ch if cw > 0 else int(round(q['h'] * 96 / 72))
             look = {'png': None, 'bg': None, 'keys': None, 'err': ''}
             if browser:
-                look = look_at_page(browser, b, work, i + 1, css_w, css_h, args.settle_ms)
+                look = look_at_page(browser, b, work, i + 1, css_w, css_h, args.settle_ms,
+                                    None if is_new else (lambda keys, sheet=q['sheet']: cells_of_book.snapshot(keys, sheet)))
             if look['keys'] is None:
                 look['keys'] = static_keys(b) if b.kind != 'url' else []
             look['stand_in'] = look['png'] is None
@@ -1228,12 +1862,11 @@ def build(args):
     rows += snaps
     book.add_sheet(DATA_SHEET, data_sheet_xml(rows, style), 'xl/worksheets/sheetXlHtmlData{}.xml', state='veryHidden')
     book.activate(places[0]['sheet'])
-    book.ascii_code_name()
+    docs = code_names(book)
     book.save()
-    ascii_sheet_code_names(book)
-    # the macro project
+    # the macro project, with a module for the workbook and for every sheet under those names
     vba_part = os.path.dirname(book.name) + '/vbaProject.bin'
-    package.put(vba_part, vba.read_bytes())
+    package.put(vba_part, vba_project(docs))
     package.add_type(vba_part, CT_VBA)
     package.add_rel(book.name, REL_VBA, 'vbaProject.bin')
     types = package.types()

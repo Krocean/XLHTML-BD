@@ -353,7 +353,8 @@ function Invoke-XlMacro($App, $Wb, [string]$Name, [object[]]$MacroArgs = @()) {
 # Writes the VBA project of XLHTML-BD (the text sources in scripts\vba) to a file. The project holds source
 # only; Excel compiles it when the workbook is opened. (Access to the VBA object model is normally blocked,
 # and nothing in this project changes a security setting, so the file format is written directly.)
-function New-XlVbaProject([string]$OutFile, [string]$SrcDir = '', [int]$CodePage = 0) {
+# $Docs: the modules of the workbook and its sheets ("ThisWorkbook|wb", "Sheet1|ws", ...; Set-XlCodeNames).
+function New-XlVbaProject([string]$OutFile, [string]$SrcDir = '', [int]$CodePage = 0, [string[]]$Docs = @()) {
   if (-not ('OleKit.VbaProj' -as [type])) { Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $script:XlScripts 'cs\VbaKit.cs'))) }
   $src = $SrcDir
   if (-not $src) { $src = Join-Path $script:XlScripts 'vba' }
@@ -374,15 +375,113 @@ function New-XlVbaProject([string]$OutFile, [string]$SrcDir = '', [int]$CodePage
   # modules in it); the sources themselves are ASCII and read the same in every code page
   $cp = 1252; $lcid = 0x0409
   try { $cp = [Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage; if ($cp -lt 874 -or $cp -gt 1258) { $cp = 1252 } } catch {}
-  # (a project that is made ahead for the builder in Python, assetsbaProject.bin: one fixed code page)
   if ($CodePage -gt 0) { $cp = $CodePage }
   if ($cp -eq 949) { $lcid = 0x0412 } elseif ($cp -eq 932) { $lcid = 0x0411 } elseif ($cp -eq 936) { $lcid = 0x0804 } elseif ($cp -eq 950) { $lcid = 0x0404 }
-  return [OleKit.VbaProj]::Build($OutFile, $src, [string[]]$mods, 'VBAProject', [string[]]$refs, $cp, [uint32]$lcid, [uint32]3, 0, 0, '')
+  return [OleKit.VbaProj]::Build($OutFile, $src, [string[]]$mods, 'VBAProject', [string[]]$refs, $cp, [uint32]$lcid, [uint32]3, 0, 0, '', [string[]]$Docs)
 }
 
-# Adds the macro project to a macro-enabled workbook package (.xlsm). Works on a copy.
-function Add-VbaToXlPackage([string]$Base, [string]$Vba, [string]$Out) {
+# Gives the workbook and every sheet of a workbook package a code name in plain letters (workbookPr / sheetPr
+# codeName) and returns them as the list New-XlVbaProject takes. The macro project then carries a module for
+# each of them under that name. Without this Excel makes the modules itself and names them in its own
+# language - a Korean Excel names the one of the workbook in Korean letters - and Excel for Mac, which reads
+# the names in another code page, stops at such a workbook with "Compile error: Syntax error".
+# (The workbooks this is used on carry no macros of their own, so nothing refers to the old names.)
+function Set-XlCodeNames([string]$Package) {
+  $docs = New-Object Collections.Generic.List[string]
+  $plain = '^[A-Za-z][A-Za-z0-9_]{0,30}$'
+  $fs = [IO.File]::Open($Package, 'Open', 'ReadWrite')
+  $zip = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Update)
+  $readEntry = {
+    param($name)
+    $e = $zip.GetEntry($name); if (-not $e) { return $null }
+    $sr = New-Object IO.StreamReader($e.Open(), [Text.Encoding]::UTF8); $t = $sr.ReadToEnd(); $sr.Dispose(); return $t
+  }
+  $writeEntry = {
+    param($name, [string]$text)
+    $e = $zip.GetEntry($name); if ($e) { $e.Delete() }
+    $e = $zip.CreateEntry($name, [IO.Compression.CompressionLevel]::Optimal)
+    $s = $e.Open(); $b = $script:Utf8NoBom.GetBytes($text); $s.Write($b, 0, $b.Length); $s.Dispose()
+  }
+  # sets the code name in the first <sheetPr> / <workbookPr> of $xml, or adds the element ($before: the
+  # elements it has to stand in front of when it is new; $null = first child of the root)
+  $setName = {
+    param([string]$xml, [string]$tag, [string]$name, [string[]]$before)
+    $m = [regex]::Match($xml, '<((?:\w+:)?)' + $tag + '\b([^>]*?)(/?)>')
+    if ($m.Success) {
+      $attrs = [regex]::Replace($m.Groups[2].Value, '\scodeName\s*=\s*(?:"[^"]*"|''[^'']*'')', '')
+      return $xml.Substring(0, $m.Index) + '<' + $m.Groups[1].Value + $tag + ' codeName="' + $name + '"' + $attrs + $m.Groups[3].Value + '>' + $xml.Substring($m.Index + $m.Length)
+    }
+    $rootTag = [regex]::Match($xml, '<((?:\w+:)?)(?:workbook|worksheet|chartsheet)\b[^>]*>')
+    if (-not $rootTag.Success) { return $xml }
+    $pre = $rootTag.Groups[1].Value
+    $at = $rootTag.Index + $rootTag.Length
+    if ($before) {
+      $next = [regex]::Match($xml.Substring($at), '<(?:\w+:)?(?:' + ($before -join '|') + ')\b')
+      if ($next.Success) { $at += $next.Index }
+    }
+    return $xml.Substring(0, $at) + '<' + $pre + $tag + ' codeName="' + $name + '"/>' + $xml.Substring($at)
+  }
+  try {
+    $bookPart = 'xl/workbook.xml'
+    $top = & $readEntry '_rels/.rels'
+    if ($top -and $top -match 'Type="[^"]*/officeDocument"\s+Target="/?([^"]+)"') { $bookPart = $Matches[1] }
+    elseif ($top -and $top -match 'Target="/?([^"]+)"\s+Type="[^"]*/officeDocument"') { $bookPart = $Matches[1] }
+    $book = & $readEntry $bookPart
+    if (-not $book) { throw 'the workbook part was not found in the package' }
+    $dir = ''; $k = $bookPart.LastIndexOf('/'); if ($k -ge 0) { $dir = $bookPart.Substring(0, $k + 1) }
+    $rels = & $readEntry ($dir + '_rels/' + $bookPart.Substring($k + 1) + '.rels')
+    $target = @{}; $kind = @{}
+    foreach ($r in [regex]::Matches([string]$rels, '<Relationship\b[^>]*>')) {
+      $id = ''; $t = ''; $ty = ''
+      if ($r.Value -match '\bId="([^"]*)"') { $id = $Matches[1] }
+      if ($r.Value -match '\bTarget="([^"]*)"') { $t = $Matches[1] }
+      if ($r.Value -match '\bType="([^"]*)"') { $ty = $Matches[1] }
+      if ($id) { $target[$id] = $t; $kind[$id] = $ty }
+    }
+    $book = & $setName $book 'workbookPr' 'ThisWorkbook' @('workbookProtection', 'bookViews', 'sheets')
+    & $writeEntry $bookPart $book
+    $docs.Add('ThisWorkbook|wb')
+    # the sheets in the order of their tabs; names already in plain letters stay
+    $sheets = New-Object Collections.ArrayList
+    $used = @{ 'thisworkbook' = $true }
+    foreach ($s in [regex]::Matches($book, '<(?:\w+:)?sheet\b[^>]*>')) {
+      if ($s.Value -cnotmatch '\b(?:\w+:)?id="([^"]*)"') { continue }
+      $id = $Matches[1]
+      if (-not $target.ContainsKey($id)) { continue }
+      $what = ''
+      if ($kind[$id] -match '/worksheet$') { $what = 'ws' } elseif ($kind[$id] -match '/chartsheet$') { $what = 'cs' } else { continue }
+      $part = $target[$id]; if ($part.StartsWith('/')) { $part = $part.TrimStart('/') } else { $part = $dir + $part }
+      $xml = & $readEntry $part
+      if (-not $xml) { continue }
+      $name = ''
+      if ($xml -match '<(?:\w+:)?sheetPr\b[^>]*?\scodeName\s*=\s*["'']([^"'']*)["'']') { $name = $Matches[1] }
+      if ($name -notmatch $plain -or $used.ContainsKey($name.ToLowerInvariant())) { $name = '' }
+      if ($name) { $used[$name.ToLowerInvariant()] = $true }
+      [void]$sheets.Add([pscustomobject]@{ Part = $part; Xml = $xml; Name = $name; What = $what })
+    }
+    $n = 0
+    foreach ($s in $sheets) {
+      if (-not $s.Name) {
+        $stem = 'Sheet'; if ($s.What -eq 'cs') { $stem = 'Chart' }
+        do { $n++; $s.Name = "$stem$n" } while ($used.ContainsKey($s.Name.ToLowerInvariant()))
+        $used[$s.Name.ToLowerInvariant()] = $true
+      }
+      $new = & $setName $s.Xml 'sheetPr' $s.Name $null
+      if ($new -ne $s.Xml) { & $writeEntry $s.Part $new }
+      $docs.Add($s.Name + '|' + $s.What)
+    }
+  } finally { $zip.Dispose(); $fs.Dispose() }
+  return ,$docs.ToArray()
+}
+
+# Adds the macro project to a macro-enabled workbook package (.xlsm). Works on a copy ($Out). The project is
+# made for this workbook: the sources in $SrcDir (scripts\vba when empty) and a module for the workbook and
+# for every sheet (Set-XlCodeNames).
+function Add-VbaToXlPackage([string]$Base, [string]$Out, [string]$SrcDir = '') {
   Invoke-Retry { [IO.File]::Copy($Base, $Out, $true) } | Out-Null
+  $docs = Set-XlCodeNames $Out
+  $Vba = $Out + '.vbaProject.bin'
+  [void](New-XlVbaProject $Vba $SrcDir 0 $docs)
   $fs = [IO.File]::Open($Out, 'Open', 'ReadWrite')
   $zip = New-Object IO.Compression.ZipArchive($fs, [IO.Compression.ZipArchiveMode]::Update)
   $readEntry = {
@@ -413,7 +512,7 @@ function Add-VbaToXlPackage([string]$Base, [string]$Vba, [string]$Out) {
     $e = $zip.GetEntry($target); if ($e) { $e.Delete() }
     $e = $zip.CreateEntry($target, [IO.Compression.CompressionLevel]::Optimal)
     $s = $e.Open(); $b = [IO.File]::ReadAllBytes($Vba); $s.Write($b, 0, $b.Length); $s.Dispose()
-  } finally { $zip.Dispose(); $fs.Dispose() }
+  } finally { $zip.Dispose(); $fs.Dispose(); try { [IO.File]::Delete($Vba) } catch {} }
 }
 
 # "#rrggbb" -> the colour number Office uses

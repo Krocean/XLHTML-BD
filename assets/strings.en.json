@@ -64,7 +64,7 @@
   "pyNotXlsx": "This builder reads .xlsx workbooks; {0} is not one it can read (an .xls or .xlsb file, a password, or not a workbook). Save it as .xlsx in Excel first.",
   "pyStrict": "This workbook is saved as \"Strict Open XML\". Save it as an ordinary Excel workbook (.xlsx) first.",
   "pyHasPages": "This workbook already holds HTML pages. This builder starts from a workbook without pages: use the original workbook (.xlsx), or the Windows builder, which adds and replaces pages.",
-  "pyNoVba": "The macro project that goes into the workbook is missing: {0}\nInstall the skill again (the file comes with it).",
+  "pyNoVba": "The macro code that goes into the workbook is missing: {0}\nInstall the skill again (the file comes with it).",
   "pyNotChecked": "  - This builder does not start Excel: open the file once in Excel to see it. (Excel for Windows: 'Enable Content'; Excel for Mac: 'Enable Macros'.)",
   "pyNoBrowser": "  - picture: no Chrome or Edge was found, so a stand-in picture is on the sheet, and the cells a page uses were read from its text. Excel for Windows puts the real picture there when the workbook is saved.",
   "pyPicOff": "  - picture of page {0}: the browser could not take it, so a stand-in picture is on the sheet. Excel for Windows puts the real picture there when the workbook is saved.",
