@@ -459,9 +459,9 @@ def html_attr(tag, name):
     return htmllib.unescape(m.group(1)) if m else None
 
 
-def look_at_page(browser, bundle, work, n, css_w, css_h, settle):
+def look_at_page(browser, bundle, work, n, css_w, css_h, settle, values=None):
     """Loads the page once without a window. Returns {'png', 'bg', 'keys', 'err'}; 'png' is None when the
-    picture could not be taken."""
+    picture could not be taken. values(keys) gives the file with the values of the cells for the picture."""
     out = {'png': None, 'bg': None, 'keys': None, 'err': ''}
     folder = Path(tempfile.mkdtemp(prefix=f'page{n}-', dir=work))
     if bundle.kind == 'url':
@@ -488,6 +488,12 @@ def look_at_page(browser, bundle, work, n, css_w, css_h, settle):
                 with contextlib.suppress(ValueError):
                     out['keys'] = [k for k in json.loads(used) if isinstance(k, str) and 3 <= len(k) <= 500]
             out['err'] = html_attr(tag, 'data-xlhtml-err') or ''
+        # the picture shows the cells as the workbook holds them
+        snapshot = values(out['keys']) if values and out['keys'] else None
+        if snapshot:
+            for f in bundle.files:
+                if f['rel'].rsplit('/', 1)[-1] == 'xl-snapshot.js' and not f['full']:
+                    site.joinpath(*f['rel'].split('/')).write_bytes(snapshot)
     shot = folder / 'page.png'
     run_browser(browser_args(browser, folder / 'profile2', css_w, css_h, settle, '--force-device-scale-factor=2',
                              '--screenshot=' + str(shot), address))
@@ -1041,6 +1047,347 @@ def add_area(package, sheet_part, n, title, png, w_pt, h_pt, col, row, hint, flu
     package.put(drawing, xml[:end] + area + xml[end:])
 
 
+# ---- the cells as the workbook holds them (for the picture of a page linked with cells) -------------------
+# On the sheet (Windows) and in the browser (Mac) the workbook itself tells the page the values of the cells.
+# This builder has no Excel to ask: for the still picture it reads the values the workbook file holds (what
+# Excel last calculated) and writes them the way the code of the workbook would (see ReadCode in modXlHtml.bas).
+# Shown texts follow the usual number formats; an unusual format shows the plain number in the picture only.
+RS, US, GS = '\x1e', '\x1f', '\x1d'
+BUILTIN_FORMATS = {0: 'General', 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 9: '0%', 10: '0.00%', 11: '0.00E+00',
+                   12: '# ?/?', 13: '# ??/??', 14: 'yyyy-mm-dd', 15: 'd-mmm-yy', 16: 'd-mmm', 17: 'mmm-yy', 18: 'h:mm AM/PM',
+                   19: 'h:mm:ss AM/PM', 20: 'h:mm', 21: 'h:mm:ss', 22: 'yyyy-mm-dd h:mm', 37: '#,##0 ;(#,##0)', 38: '#,##0 ;(#,##0)',
+                   39: '#,##0.00;(#,##0.00)', 40: '#,##0.00;(#,##0.00)', 41: '#,##0', 42: '#,##0', 43: '#,##0.00', 44: '#,##0.00',
+                   45: 'mm:ss', 46: '[h]:mm:ss', 47: 'mm:ss.0', 48: '##0.0E+0', 49: '@'}
+DATE_IDS = set(range(14, 23)) | set(range(27, 37)) | set(range(45, 48)) | set(range(50, 59))
+
+
+def xml_value(s):
+    s = htmllib.unescape(s)
+    return re.sub(r'_x([0-9A-Fa-f]{4})_', lambda m: chr(int(m.group(1), 16)), s)
+
+
+def clean_text(s):
+    return re.sub('[\x1d\x1e\x1f\t]', ' ', str(s))
+
+
+def format_sections(fmt):
+    out, cur, i = [], '', 0
+    while i < len(fmt):
+        ch = fmt[i]
+        if ch == '"':
+            j = fmt.find('"', i + 1)
+            j = len(fmt) - 1 if j < 0 else j
+            cur += fmt[i:j + 1]
+            i = j + 1
+            continue
+        if ch == '\\' and i + 1 < len(fmt):
+            cur += fmt[i:i + 2]
+            i += 2
+            continue
+        if ch == ';':
+            out.append(cur)
+            cur = ''
+        else:
+            cur += ch
+        i += 1
+    out.append(cur)
+    return out
+
+
+def is_date_format(fmt):
+    bare = re.sub(r'"[^"]*"|\\.|\[[^\]]*\]', '', fmt)
+    return re.search(r'[ymdhs]', bare, re.I) is not None and 'General' not in fmt
+
+
+def general_text(v):
+    if v == int(v) and abs(v) < 1e11:
+        return str(int(v))
+    s = f'{v:.10g}'
+    return s.upper() if 'e' in s else s
+
+
+def format_number(v, fmt):
+    """A number the way Excel shows it, for the formats most sheets use. None: not one of them."""
+    if not fmt or fmt == 'General':
+        return general_text(v)
+    sections = format_sections(fmt)
+    sec, neg = sections[0], v < 0
+    if v < 0 and len(sections) > 1:
+        sec, v, neg = sections[1], -v, False
+    elif v == 0 and len(sections) > 2:
+        sec = sections[2]
+    before, after, digits, i, seen = '', '', '', 0, False
+    while i < len(sec):
+        ch = sec[i]
+        lit = None
+        if ch == '"':
+            j = sec.find('"', i + 1)
+            j = len(sec) if j < 0 else j
+            lit, i = sec[i + 1:j], j + 1
+        elif ch == '\\' and i + 1 < len(sec):
+            lit, i = sec[i + 1], i + 2
+        elif ch == '_' and i + 1 < len(sec):
+            lit, i = ' ', i + 2
+        elif ch == '*' and i + 1 < len(sec):
+            lit, i = '', i + 2
+        elif ch == '[':
+            j = sec.find(']', i)
+            j = len(sec) - 1 if j < 0 else j
+            m = re.match(r'\[\$([^\-\]]*)', sec[i:j + 1])
+            lit, i = (m.group(1) if m else ''), j + 1
+        elif ch in '0#?.,':
+            digits += ch
+            seen = True
+            i += 1
+            continue
+        elif ch == '%':
+            lit, i = '%', i + 1
+            v *= 100
+        elif ch in 'Ee@' or ch == '/':
+            return None
+        else:
+            lit, i = ch, i + 1
+        if seen:
+            after += lit
+        else:
+            before += lit
+    if not digits:
+        return (before + after) or None
+    while digits.endswith(','):
+        digits, v = digits[:-1], v / 1000
+    whole, _, frac = digits.partition('.')
+    places = len(re.sub(r'[^0#?]', '', frac))
+    text = f'{abs(v):.{places}f}'
+    ipart, _, fpart = text.partition('.')
+    if frac and fpart:
+        keep = len(frac.replace(',', '').rstrip('#'))
+        fpart = fpart[:keep] + fpart[keep:].rstrip('0')
+    need = whole.count('0')
+    ipart = ipart.lstrip('0').rjust(need, '0') if need or ipart.strip('0') else ''
+    if ',' in whole and ipart:
+        ipart = f'{int(ipart):,}'.rjust(0)
+        if len(ipart.replace(',', '')) < need:
+            ipart = ipart.replace(',', '').rjust(need, '0')
+    number = ipart + ('.' + fpart if fpart else '')
+    if neg or (v < 0 and len(sections) == 1):
+        number = '-' + number
+    return before + number + after
+
+
+def serial_date(v):
+    whole = int(v // 1)
+    seconds = int(round((v - whole) * 86400))
+    if seconds >= 86400:
+        whole, seconds = whole + 1, 0
+    # the calendar of Excel counts a 29 February 1900 that never was
+    day = datetime.datetime(1899, 12, 30) + datetime.timedelta(days=whole if whole >= 61 else whole + 1, seconds=seconds)
+    return day
+
+
+class Cells:
+    def __init__(self, package, book):
+        self.p, self.book = package, book
+        self.strings = self.formats = self.xfs = self.names = self.tables = None
+        self.sheets = {}
+
+    def load(self):
+        p = self.p
+        self.strings, self.formats, self.xfs, self.names, self.tables = [], dict(BUILTIN_FORMATS), [], {}, []
+        name = p.find('xl/sharedStrings.xml')
+        if name:
+            for si in re.findall(r'<(?:\w+:)?si\b[^>]*>(.*?)</(?:\w+:)?si\s*>|<(?:\w+:)?si\b[^>]*/>', p.text(name), re.S):
+                si = re.sub(r'<(?:\w+:)?rPh\b.*?</(?:\w+:)?rPh\s*>', '', si, flags=re.S)
+                self.strings.append(''.join(xml_value(t) for t in re.findall(r'<(?:\w+:)?t\b[^>]*>(.*?)</(?:\w+:)?t\s*>', si, re.S)))
+        name = p.find('xl/styles.xml')
+        if name:
+            xml = p.text(name)
+            for m in re.finditer(r'<(?:\w+:)?numFmt\b([^>]*)/?>', xml):
+                i = re.search(r'\bnumFmtId\s*=\s*"(\d+)"', m.group(1))
+                c = re.search(r'\bformatCode\s*=\s*"([^"]*)"', m.group(1))
+                if i and c:
+                    self.formats[int(i.group(1))] = htmllib.unescape(c.group(1))
+            m = re.search(r'<(?:\w+:)?cellXfs\b[^>]*>(.*?)</(?:\w+:)?cellXfs\s*>', xml, re.S)
+            for xf in re.finditer(r'<(?:\w+:)?xf\b([^>]*)', m.group(1) if m else ''):
+                i = re.search(r'\bnumFmtId\s*=\s*"(\d+)"', xf.group(1))
+                self.xfs.append(int(i.group(1)) if i else 0)
+        for m in re.finditer(r'<(?:\w+:)?definedName\b([^>]*)>([^<]*)</', self.book.xml):
+            n = re.search(r'\bname\s*=\s*"([^"]*)"', m.group(1))
+            local = re.search(r'\blocalSheetId\s*=\s*"(\d+)"', m.group(1))
+            if n:
+                self.names[(htmllib.unescape(n.group(1)).lower(), int(local.group(1)) if local else -1)] = htmllib.unescape(m.group(2))
+        for index, s in enumerate(self.book.sheets):
+            if s['kind'] != REL_SHEET or s['part'] not in p.parts:
+                continue
+            for _rid, kind, target, ext in p.rels(s['part']):
+                part = p.find(target) if not ext and kind.endswith('/table') else None
+                if part:
+                    head = re.search(r'<(?:\w+:)?table\b([^>]*)>', p.text(part))
+                    a = dict(re.findall(r'(\w+)\s*=\s*"([^"]*)"', head.group(1))) if head else {}
+                    box = self.box(a.get('ref', ''))
+                    if box:
+                        r1, c1, r2, c2 = box
+                        r2 -= int(a.get('totalsRowCount', '0') or 0)
+                        self.tables.append({'names': {htmllib.unescape(a.get(k, '')).lower() for k in ('name', 'displayName')},
+                                            'sheet': index, 'box': (r1, c1, r2, c2)})
+
+    @staticmethod
+    def box(ref):
+        m = re.fullmatch(r'\$?([A-Za-z]{1,3})\$?(\d{1,7})(?::\$?([A-Za-z]{1,3})\$?(\d{1,7}))?', ref.strip())
+        if not m:
+            return None
+        r1, c1 = int(m.group(2)), col_number(m.group(1))
+        r2, c2 = (int(m.group(4)), col_number(m.group(3))) if m.group(3) else (r1, c1)
+        return min(r1, r2), min(c1, c2), max(r1, r2), max(c1, c2)
+
+    def sheet(self, index):
+        if index not in self.sheets:
+            cells = {}
+            xml = self.p.text(self.book.sheets[index]['part'])
+            for m in re.finditer(r'<(?:\w+:)?c\b([^>]*?)(?:/>|>(.*?)</(?:\w+:)?c\s*>)', xml, re.S):
+                a = dict(re.findall(r'(\w+)\s*=\s*"([^"]*)"', m.group(1)))
+                box = self.box(a.get('r', ''))
+                if not box:
+                    continue
+                body, kind = m.group(2) or '', a.get('t', 'n')
+                v = re.search(r'<(?:\w+:)?v\b[^>]*>(.*?)</(?:\w+:)?v\s*>', body, re.S)
+                raw = xml_value(v.group(1)) if v else None
+                value = None
+                try:
+                    if kind == 's' and raw is not None:
+                        value = ('s', self.strings[int(raw)])
+                    elif kind == 'inlineStr':
+                        value = ('s', ''.join(xml_value(t) for t in re.findall(r'<(?:\w+:)?t\b[^>]*>(.*?)</(?:\w+:)?t\s*>', body, re.S)))
+                    elif kind == 'str' and raw is not None:
+                        value = ('s', raw)
+                    elif kind == 'b' and raw is not None:
+                        value = ('b', raw.strip() in ('1', 'true'))
+                    elif kind == 'e' and raw is not None:
+                        value = ('x', raw)
+                    elif raw is not None and raw.strip() != '':
+                        value = ('n', float(raw))
+                except (ValueError, IndexError):
+                    value = None
+                if value and not (value[0] == 's' and value[1] == ''):
+                    cells[(box[0], box[1])] = (value[0], value[1], int(a.get('s', '0') or 0))
+            self.sheets[index] = cells
+        return self.sheets[index]
+
+    def resolve(self, addr, page_sheet, depth=0):
+        """An address the way a page writes it -> (index of the sheet, (row1, col1, row2, col2)), or None."""
+        addr = addr.strip()
+        if not addr or len(addr) > 400 or depth > 3:
+            return None
+        k = addr.rfind('!')
+        if k > 0:
+            name = addr[:k]
+            if len(name) > 2 and name[0] == "'" and name[-1] == "'":
+                name = name[1:-1].replace("''", "'")
+            index = self.book.sheet_index(name)
+            box = self.box(addr[k + 1:])
+            return (index, box) if index >= 0 and box and self.book.sheets[index]['kind'] == REL_SHEET else None
+        box = self.box(addr)
+        if box:
+            return page_sheet, box
+        low = addr.lower()
+        target = self.names.get((low, page_sheet)) or self.names.get((low, -1))
+        if target:
+            return self.resolve(target, page_sheet, depth + 1) if '!' in target else None
+        for t in self.tables:
+            if low in t['names']:
+                return t['sheet'], t['box']
+        return None
+
+    def region(self, index, box):
+        """The whole list around a cell: its table, or the block of filled cells it is in."""
+        r1, c1, r2, c2 = box
+        for t in self.tables:
+            b = t['box']
+            if t['sheet'] == index and b[0] <= r1 <= b[2] and b[1] <= c1 <= b[3]:
+                return b
+        if (r1, c1) != (r2, c2):
+            return box
+        cells = self.sheet(index)
+        grown = True
+        while grown and (r2 - r1) < 5000 and (c2 - c1) < 500:
+            grown = False
+            if r1 > 1 and any((r1 - 1, c) in cells for c in range(max(1, c1 - 1), c2 + 2)):
+                r1, grown = r1 - 1, True
+            if any((r2 + 1, c) in cells for c in range(max(1, c1 - 1), c2 + 2)):
+                r2, grown = r2 + 1, True
+            if c1 > 1 and any((r, c1 - 1) in cells for r in range(max(1, r1 - 1), r2 + 2)):
+                c1, grown = c1 - 1, True
+            if any((r, c2 + 1) in cells for r in range(max(1, r1 - 1), r2 + 2)):
+                c2, grown = c2 + 1, True
+        return r1, c1, r2, c2
+
+    def codes(self, cell):
+        """(the value, the shown text) of a cell, as the codes the page script reads."""
+        if cell is None:
+            return 'e', 's'
+        kind, value, style = cell
+        if kind == 's':
+            return 's' + clean_text(value), 's' + clean_text(value)
+        if kind == 'b':
+            return ('b1', 'sTRUE') if value else ('b0', 'sFALSE')
+        if kind == 'x':
+            return 'x' + clean_text(value), 's' + clean_text(value)
+        fid = self.xfs[style] if style < len(self.xfs) else 0
+        fmt = self.formats.get(fid, 'General')
+        plain = general_text(value)
+        if fid in DATE_IDS or (fid not in BUILTIN_FORMATS and is_date_format(fmt)) or (fid in BUILTIN_FORMATS and fid >= 14 and is_date_format(fmt)):
+            try:
+                day = serial_date(value)
+            except (OverflowError, ValueError):
+                return 'n' + plain, 's' + plain
+            text = f'{day:%Y-%m-%d}' if value == int(value) else (f'{day:%H:%M:%S}' if value < 1 else f'{day:%Y-%m-%d %H:%M}')
+            return f'd{day:%Y-%m-%dT%H:%M:%S}', 's' + text
+        number = repr(value) if value != int(value) or abs(value) >= 1e15 else str(int(value))
+        shown = None
+        with contextlib.suppress(Exception):
+            shown = format_number(value, fmt)
+        return 'n' + number, 's' + clean_text(shown if shown is not None else plain)
+
+    def code(self, key, page_sheet):
+        """What the workbook would answer for one "<how>|<cells>" of a page; None when it cannot be told here."""
+        if self.strings is None:
+            self.load()
+        mode, _, addr = key.partition('|')
+        found = self.resolve(addr, page_sheet)
+        if not found:
+            return None
+        index, box = found
+        if 'r' in mode:
+            box = self.region(index, box)
+        r1, c1, r2, c2 = box
+        nr, nc = r2 - r1 + 1, c2 - c1 + 1
+        if nr * nc > 20000:
+            return None
+        cells = self.sheet(index)
+        head = f'{nr}{US}{nc}'
+        if 'm' in mode:
+            address = f'{col_name(c1)}{r1}' + ('' if (r1, c1) == (r2, c2) else f':{col_name(c2)}{r2}')
+            head += f"{US}{address}{US}{clean_text(self.book.sheets[index]['name'])}{US}{r1}{US}"
+        vrows, trows = [head], [head]
+        for r in range(r1, r2 + 1):
+            pair = [self.codes(cells.get((r, c))) for c in range(c1, c2 + 1)]
+            vrows.append(US.join(p[0] for p in pair))
+            trows.append(US.join(p[1] for p in pair))
+        vcode, tcode = RS.join(vrows), RS.join(trows)
+        if 'b' in mode:
+            return vcode + GS + tcode
+        return tcode if 't' in mode else vcode
+
+    def snapshot(self, keys, page_sheet):
+        """The file xl-snapshot.js for a page: the values of the cells it uses."""
+        out = {}
+        for key in keys:
+            with contextlib.suppress(Exception):
+                code = self.code(key, page_sheet)
+                if code is not None:
+                    out[key] = code
+        return ('window.__xlSnapshot=' + json.dumps(out, ensure_ascii=True, separators=(',', ':')) + ';').encode('ascii') if out else None
+
+
 def check_xml(package, names):
     for name in names:
         if name in package.parts:
@@ -1186,6 +1533,7 @@ def build(args):
     browser = None if args.no_browser else chrome_path()
     say(T('pyStep2') if browser else T('pyStep2No'))
     looks = []
+    cells_of_book = Cells(package, book)
     # (a browser's helper processes can hold a file of its profile for a moment after it has ended: a folder
     # that cannot be removed is left behind instead of failing the build)
     work = tempfile.mkdtemp(prefix='xlhtml-')
@@ -1196,7 +1544,8 @@ def build(args):
             css_h = ch if cw > 0 else int(round(q['h'] * 96 / 72))
             look = {'png': None, 'bg': None, 'keys': None, 'err': ''}
             if browser:
-                look = look_at_page(browser, b, work, i + 1, css_w, css_h, args.settle_ms)
+                look = look_at_page(browser, b, work, i + 1, css_w, css_h, args.settle_ms,
+                                    None if is_new else (lambda keys, sheet=q['sheet']: cells_of_book.snapshot(keys, sheet)))
             if look['keys'] is None:
                 look['keys'] = static_keys(b) if b.kind != 'url' else []
             look['stand_in'] = look['png'] is None

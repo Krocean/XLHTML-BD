@@ -284,6 +284,53 @@ class Pieces(unittest.TestCase):
         self.assertEqual([f['rel'] for f in b.files], ['index.html', 'a.png'])
         self.assertEqual((b.missing, b.remote), (['gone.png'], ['https://cdn.example/x.js']))
 
+    def test_cells_for_the_picture(self):
+        """The values a page gets for its still picture are the ones the workbook file holds, written the way
+        the code of the workbook writes them."""
+        pack = px.Package(str(FIXTURE))
+        cells = px.Cells(pack, px.Book(pack))
+        US, RS, GS = '', '', ''
+        won = '원'
+        self.assertEqual(cells.code('v|B2', 0), f'1{US}1{RS}n12000')
+        self.assertEqual(cells.code('t|B2', 0), f'1{US}1{RS}s12,000{won}')
+        self.assertEqual(cells.code('t|B4', 0), f'1{US}1{RS}s10%')
+        self.assertEqual(cells.code('t|B7', 0), f'1{US}1{RS}s81.0%')
+        self.assertEqual(cells.code('v|B4', 0), f'1{US}1{RS}n0.1')
+        # a name of the workbook, a sheet written out, a range
+        name = next(k[0] for k in cells.names)
+        self.assertRegex(cells.code('v|' + name, 0), f'^1{US}1{RS}')
+        sheet = cells.book.sheets[0]['name']
+        self.assertEqual(cells.code(f'v|{sheet}!B2:B3', 0), f'2{US}1{RS}n12000{RS}n150')
+        self.assertEqual(cells.code('v|Z99', 0), f'1{US}1{RS}e')
+        self.assertIsNone(cells.code('v|NoSuchName', 0))
+        # the table around a cell, with its place: values, then the texts as shown
+        table = next(iter(cells.tables[0]['names']))
+        code = cells.code('bmrf|' + table, 0)
+        values, texts = code.split(GS)
+        self.assertEqual(values.split(RS)[0], f'7{US}3{US}A10:C16{US}{sheet}{US}10{US}')
+        self.assertEqual(values.split(RS)[2].split(US)[1], 'n1250000')
+        self.assertEqual(texts.split(RS)[2].split(US)[1], 's1,250,000')
+        self.assertEqual(cells.code('bmrf|A12', 0), code)
+        snap = cells.snapshot(['v|B2', 't|B2', 'v|NoSuchName'], 0).decode('ascii')
+        self.assertTrue(snap.startswith(r'window.__xlSnapshot={"v|B2":"1\u001f1\u001en12000"'), snap)
+        self.assertNotIn('NoSuchName', snap)
+
+    def test_numbers_as_shown(self):
+        f = px.format_number
+        self.assertEqual(f(1234567, '#,##0'), '1,234,567')
+        self.assertEqual(f(0.8123, '0.0%'), '81.2%')
+        self.assertEqual(f(12000, '#,##0"원"'), '12,000원')
+        self.assertEqual(f(-1234.5, '#,##0.00'), '-1,234.50')
+        self.assertEqual(f(-5, '#,##0;[Red](#,##0)'), '(5)')
+        self.assertEqual(f(1234.5, '[$$-409]#,##0.00'), '$1,234.50')
+        self.assertEqual(f(0.5, '0.##'), '0.5')
+        self.assertEqual(f(7, '000'), '007')
+        self.assertEqual(f(1500000, '#,##0,"k"'), '1,500k')
+        self.assertEqual(f(3.14159, 'General'), '3.14159')
+        self.assertEqual(f(42.0, ''), '42')
+        self.assertIsNone(f(1.5, '0.00E+00'))
+        self.assertIsNone(f(1.5, '# ?/?'))
+
     def test_macro_project_is_made_from_the_sources(self):
         """assets/vbaProject.bin goes into every workbook built here: it has to be the code of scripts/vba
         (tests\\make-vba-asset.ps1 writes both files again)."""
