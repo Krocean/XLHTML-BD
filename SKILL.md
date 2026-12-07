@@ -1,6 +1,6 @@
 ---
 name: xl-html
-description: HTML과 Excel을 잇는 스킬. (1) 사용자의 내용이나 엑셀 파일로 웹 페이지(대시보드, 시뮬레이터, 입력 화면, 차트)를 만들어, 엑셀 시트 위 그 자리에서 움직이는 .xlsm 을 만든다. (2) 페이지와 셀을 양방향으로 잇는다. 셀을 고치면 페이지가 따라 바뀌고, 페이지의 슬라이더·입력란·단추가 셀 값을 바꿔 엑셀 수식이 다시 계산된다. 엑셀 표가 페이지의 표·차트가 되고, 행 추가·필터·선택·목표값 찾기가 연동된다. (3) 이미 있는 HTML·폴더·웹 주소를 통합 문서에 그대로 넣는다. "엑셀에 HTML 넣어줘/올려줘/임베드", "HTML을 엑셀로", "엑셀 시트에서 움직이는 대시보드·차트", "이 엑셀 표로 눌러 보는 화면 만들어 줘", "셀 값이 바뀌면 따라 바뀌는 화면", "슬라이더로 엑셀 값 바꾸기", "엑셀 시뮬레이터", "웹처럼 보이는 엑셀", "interactive Excel dashboard", "HTML in Excel", "live web page on a worksheet", "이 HTML이 엑셀에서 돌아가?" 같은 요청이면, 사용자가 스킬 이름을 말하지 않아도 반드시 이 스킬을 쓴다. 표·수식·서식만 있는 보통 엑셀 파일을 만들거나 고치는 일(xlsx 스킬)과 달리 HTML과 엑셀이 만나는 일 전용. Windows 와 Excel 데스크톱 앱에서 만든다. 결과 .xlsm 은 Windows Excel 에서 시트 위에서 움직이고, Mac Excel 에서는 그림을 누르면 브라우저로 열린다.
+description: HTML과 Excel을 잇는 스킬. (1) 사용자의 내용이나 엑셀 파일로 웹 페이지(대시보드, 시뮬레이터, 입력 화면, 차트)를 만들어, 엑셀 시트 위 그 자리에서 움직이는 .xlsm 을 만든다. (2) 페이지와 셀을 양방향으로 잇는다. 셀을 고치면 페이지가 따라 바뀌고, 페이지의 슬라이더·입력란·단추가 셀 값을 바꿔 엑셀 수식이 다시 계산된다. 엑셀 표가 페이지의 표·차트가 되고, 행 추가·필터·선택·목표값 찾기가 연동된다. (3) 이미 있는 HTML·폴더·웹 주소를 통합 문서에 그대로 넣는다. "엑셀에 HTML 넣어줘/올려줘/임베드", "HTML을 엑셀로", "엑셀 시트에서 움직이는 대시보드·차트", "이 엑셀 표로 눌러 보는 화면 만들어 줘", "셀 값이 바뀌면 따라 바뀌는 화면", "슬라이더로 엑셀 값 바꾸기", "엑셀 시뮬레이터", "웹처럼 보이는 엑셀", "interactive Excel dashboard", "HTML in Excel", "live web page on a worksheet", "이 HTML이 엑셀에서 돌아가?" 같은 요청이면, 사용자가 스킬 이름을 말하지 않아도 반드시 이 스킬을 쓴다. 표·수식·서식만 있는 보통 엑셀 파일을 만들거나 고치는 일(xlsx 스킬)과 달리 HTML과 엑셀이 만나는 일 전용. Windows(Excel 데스크톱 앱)에서도, Excel 이 없는 Mac·Linux(Python 3)에서도 만든다. 어느 쪽에서 만들든 결과 .xlsm 은 Windows Excel 에서 시트 위에서 움직이고, Mac Excel 에서는 그림을 누르면 브라우저로 열린다.
 ---
 
 # xl-html — HTML ↔ Excel
@@ -15,23 +15,25 @@ description: HTML과 Excel을 잇는 스킬. (1) 사용자의 내용이나 엑�
 
 | | 되는 것 |
 |---|---|
-| 만들기 | Windows + Excel 데스크톱 앱 + PowerShell 5.1(Windows 기본). 설치·서버·레지스트리 변경 없음 |
+| 만들기: Windows | Excel 데스크톱 앱 + PowerShell 5.1(Windows 기본). `html2xl.ps1`. 설치·서버·레지스트리 변경 없음 |
+| 만들기: Mac · Linux | Python 3.9 이상만 있으면 된다(Excel 불필요, 설치할 것 없음). `portable_xlsm.py`. Chrome 이나 Edge 가 있으면 그림까지 찍는다 |
 | 보기: Windows Excel, 매크로 허용 | 시트 위에서 실행, 셀과 양방향 연결 |
 | 보기: Mac Excel, 매크로 허용 | 그림을 누르면 브라우저로 열림. 셀 값은 따라가지만 **브라우저에서 바꾼 값은 엑셀로 돌아오지 않는다** |
 | 보기: 매크로 꺼짐 · 웹 · 휴대폰 · 인쇄 | 정지 그림 |
 
-Mac 이나 Excel 이 없는 기기에서는 만들 수 없다. 그때는 그렇게 말하고, Windows PC 에서 만들라고 안내한다.
+**어디서 만들었든 같은 파일이다.** Windows 에서 만든 것과 Mac 에서 만든 것은 서로 주고받아도 똑같이 열린다: Windows Excel 에서는 시트 위에서 돌고, Mac Excel 에서는 그림을 누르면 브라우저로 열린다. 다른 것은 만드는 도구가 해 주는 일뿐이다("Mac · Linux 에서 만들기").
 확인한 환경은 Windows 11 의 Excel LTSC 2024(64비트) 하나다. 실제 Mac, 32비트 Excel, 다른 Excel 판, WebView2 가 실제로 없는 PC, 매크로가 정책으로 막힌 PC 는 확인하지 못했다(`README.md` 의 "확인된 것과 아닌 것"). 사용자가 물으면 이대로 말한다.
 
 ## 명령
 
 | 하려는 일 | 명령 (`scripts\`) | 결과 |
 |---|---|---|
-| HTML → 엑셀 | `html2xl.ps1` | `.xlsm` (시트 위에서 페이지가 제자리에서 동작) + 미리 보기 그림 |
+| HTML → 엑셀 (Windows) | `html2xl.ps1` | `.xlsm` (시트 위에서 페이지가 제자리에서 동작) + 미리 보기 그림 |
+| HTML → 엑셀 (Mac · Linux) | `python3 portable_xlsm.py` | 같은 `.xlsm`. Excel 을 켜지 않고 파일을 직접 쓴다 |
 | 통합 문서가 없을 때 새로 만들기 | `new-book.ps1` | `.xlsx` (셀·수식·표시 형식·이름·엑셀 표). `html2xl.ps1 -Workbook` 에 준다 |
 | 저장소 Star (사용자가 허락할 때만, PC 당 한 번) | `star.ps1` | 물을지 말지 / Star 결과 |
 
-사람이 직접 쓸 때는 저장소 맨 위의 `html2xl.cmd` 에 HTML(과 엑셀 파일)을 끌어다 놓는다. 에이전트는 `html2xl.ps1` 을 쓴다.
+사람이 직접 쓸 때는 저장소 맨 위의 `html2xl.cmd` 에 HTML(과 엑셀 파일)을 끌어다 놓는다. 에이전트는 Windows 에서 `html2xl.ps1`, 그 밖에서는 `portable_xlsm.py` 를 쓴다. **Windows 에서는 항상 `html2xl.ps1` 을 쓴다**(완성한 파일을 실제 Excel 로 열어 확인까지 해 준다).
 
 ## 실행 방법
 
@@ -68,6 +70,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<스킬>\scripts\html2xl.ps
 | `-Preview <그림.png>` | 완성한 통합 문서 창을 찍은 그림을 이 경로에도 둔다 |
 | `-SettleMs <밀리초>` | 페이지가 뜬 뒤 그림을 찍기까지 기다리는 시간. 기본 1500. 늦게 그려지는 차트가 있으면 늘린다 |
 | `-Open` | 끝나면 결과 파일을 사용자의 Excel 로 연다. 사용자가 원할 때만 |
+
+## Mac · Linux 에서 만들기 (`portable_xlsm.py`)
+
+```bash
+python3 "<스킬>/scripts/portable_xlsm.py" "/작업/page/index.html" --workbook "/작업/보고서.xlsx" --cell "E2" --canvas 820x600 --width 560
+```
+
+- Python 3.9 이상이면 된다(macOS 에 들어 있는 `python3` 로 충분). 설치할 것이 없고 몇 초면 끝난다.
+- 옵션은 `html2xl.ps1` 과 같은 이름을 소문자와 `--` 로 쓴다: `--workbook` `--cell` `--out` `--canvas` `--width` `--height` `--fluid` `--whole-folder` `--link` `--keep-picture` `--no-hint` `--hint` `--settle-ms` `--lang`. 여기에만 있는 것: `--no-browser`(Chrome·Edge 로 띄워 보지 않음).
+- Excel 을 켜지 않고 통합 문서 파일을 직접 쓴다: 숨긴 데이터 시트, 시트 위 그림, 매크로 묶음(`scripts/vba` 의 원본을 그대로 담아 직접 쓴다. Excel 이 파일을 열 때 컴파일한다). 원본 통합 문서의 셀·수식·표·이름은 건드리지 않는다.
+- **Chrome 이나 Edge 가 있으면** 화면에 나타나지 않게 한 번 띄워서 정지 그림, 배경색, 페이지가 쓰는 셀 목록을 얻는다. 셀과 이은 페이지의 그림에는 통합 문서 파일에 저장된 셀 값(Excel 이 마지막으로 계산해 둔 값)이 채워진다. 없으면 임시 그림이 들어가고 셀 목록은 페이지 글에서 읽는다(보고가 알려 준다). 어느 쪽이든 Windows Excel 에서 저장하면 그림은 실제 화면으로 바뀐다.
+- `.xlsx`(또는 매크로 없는 `.xlsm`)에서 시작한다. `.xls` · `.xlsb` · 암호가 걸린 파일은 Excel 에서 `.xlsx` 로 저장한 뒤 쓴다.
+- **여기서 못 하는 것**: 이미 페이지가 든 통합 문서에 페이지를 더하거나 바꾸기(`-Page`), 새 통합 문서 만들기(`new-book.ps1`), 완성한 파일을 Excel 로 열어 확인하기, 미리 보기 그림(`-Preview`). 페이지를 고쳤으면 원본 `.xlsx` 로 다시 빌드한다. 셀과 이을 통합 문서가 없으면 쓰는 도구(xlsx 스킬, openpyxl 등)로 `.xlsx` 를 먼저 만든다. 수식 칸에 계산된 값을 저장하지 않는 도구로 만든 파일은 그림의 그 칸이 비어 보일 수 있다(Excel 에서 열면 채워진다).
+- 결과 파일은 같은 이름이 이미 있으면 `이름 (before 날짜-시각).xlsm` 으로 옆에 보관한 뒤 쓴다.
+- 종료 코드: `0` 완료 · `1` 실패(`실패:` 줄에 이유) · `2` 인수 없음.
+- 보고의 `이 제작기는 Excel 을 켜지 않습니다` 줄은 오류가 아니다. 이 도구는 실행 확인을 하지 못하니, 사용자에게 **파일을 Excel 에서 한 번 열어 보라고** 말한다.
+- Mac · Linux 에서는 `star.ps1` 을 돌릴 수 없다. Star 는 묻지 않는다.
 
 ## 처음 한 번: 저장소 Star 물어보기
 
@@ -244,7 +263,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<스킬>\scripts\new-book.p
 
 ## 한계 (물어보면 정확히, 과장 없이)
 
-- 만들기는 Windows + Excel 데스크톱 앱에서만 된다.
+- 만들기: Windows 는 Excel 데스크톱 앱이 있어야 한다. Mac · Linux 는 Python 만으로 만들지만 실행 확인을 하지 못하고, 이미 페이지가 든 통합 문서는 고치지 못한다.
 - 받는 사람이 매크로를 허용해야 움직인다. 조직 정책으로 매크로나 Win32 API 호출이 막힌 PC 에서는 정지 그림만 보일 것으로 예상하지만 돌려 보지 못했다.
 - 다른 매크로가 이미 든 통합 문서에는 넣지 못한다.
 - 셀을 편집하는 중(셀 안에 커서가 있는 동안)에는 페이지의 쓰기가 몇 초 다시 시도한 뒤 실패한다.
@@ -263,7 +282,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<스킬>\scripts\new-book.p
 | 글자가 너무 작다 | `-Canvas` 를 줄이거나 `-Width` 를 키운다 |
 | 차트가 그림에 덜 그려졌다 | `-SettleMs` 를 늘린다 |
 | 빌드가 `다른 빌드가 … 아직 쓰고 있습니다` 로 실패한다 | 같은 PC 에서 먼저 시작한 빌드(다른 에이전트의 것, `html2xl.cmd` 에 끌어다 놓은 것)가 2분 넘게 돌고 있다. 끝난 뒤 다시 돌린다 |
-| 이 저장소를 고친 뒤 확인 | `tests\check-static.ps1`(Excel 없이, 몇 초) → `scripts\js` 를 고쳤으면 `node tests\js\run.js`(Node.js 만으로, 몇 초) → `tests\run-tests.ps1`(숨은 Excel, 몇 분) |
+| 이 저장소를 고친 뒤 확인 | `tests\check-static.ps1`(Excel 없이, 몇 초) → `scripts\js` 를 고쳤으면 `node tests\js\run.js`(Node.js 만으로, 몇 초) → `scripts\portable_xlsm.py` 를 고쳤으면 `python tests\test_portable_xlsm.py`(몇 초) → `tests\run-tests.ps1`(숨은 Excel, 몇 분) |
 
 ## 참고 파일
 

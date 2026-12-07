@@ -129,8 +129,44 @@ function Perf($x, [bool]$Reset = $false) {
   }
   return $o
 }
+# The macro project of a workbook file, read with the structured storage of Windows itself: the streams
+# (the code of the modules decompressed), by their path.
+function Get-VbaStreams([string]$Book) {
+  if (-not ('OleKit.VbaProj' -as [type])) { Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $root 'scripts\cs\VbaKit.cs'))) }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $bin = Join-Path $out ('vba-' + [Guid]::NewGuid().ToString('N') + '.bin')
+  $zip = [IO.Compression.ZipFile]::OpenRead($Book)
+  try {
+    $e = $zip.GetEntry('xl/vbaProject.bin'); $ms = New-Object IO.MemoryStream; $s = $e.Open(); $s.CopyTo($ms); $s.Dispose()
+    [IO.File]::WriteAllBytes($bin, $ms.ToArray())
+  } finally { $zip.Dispose() }
+  $h = @{}
+  try {
+    foreach ($e in [OleKit.Cfb]::ReadAll($bin)) {
+      if ($e.IsStorage) { continue }
+      $d = $e.Data
+      if ($e.Path -match '^VBA/' -and $e.Path -ne 'VBA/_VBA_PROJECT' -and $e.Path -notmatch '__SRP_' -and $d.Length -gt 0 -and $d[0] -eq 1) { try { $d = [OleKit.Ovba]::Decompress($d, 0) } catch {} }
+      $h[$e.Path] = $d
+    }
+  } finally { Remove-Item -LiteralPath $bin -Force -ErrorAction SilentlyContinue }
+  return $h
+}
+# What Excel for Mac needs of a macro project: the modules of the workbook and of every sheet are in it under
+# names in plain letters, and so is everything else that names a module. '' when that is so, else what is not.
+function Test-PlainModules([string]$Book, [int]$Sheets) {
+  $h = Get-VbaStreams $Book
+  $bad = @()
+  foreach ($k in $h.Keys) { foreach ($c in $k.ToCharArray()) { if ([int]$c -gt 127) { $bad += "stream $k"; break } } }
+  $p = $h['PROJECT']
+  if (-not $p) { return 'no PROJECT stream' }
+  foreach ($b in $p) { if ($b -gt 127) { $bad += 'PROJECT has letters outside ASCII'; break } }
+  $docs = @([regex]::Matches([Text.Encoding]::ASCII.GetString($p), '(?m)^Document=(\w+)/') | ForEach-Object { $_.Groups[1].Value })
+  if ($docs.Count -ne ($Sheets + 1) -or $docs[0] -ne 'ThisWorkbook') { $bad += ('document modules: ' + ($docs -join ', ')) }
+  foreach ($d in $docs) { if (-not $h.ContainsKey("VBA/$d")) { $bad += "no stream for $d" } }
+  return ($bad -join '; ')
+}
 function Read-Quiet([string]$File) { try { return [IO.File]::ReadAllText($File) } catch { return '' } }
-# The sources with the branch of a Mac switched on ("#If Mac" -> "#If 1"), as a VBA project.
+# The sources with the branch of a Mac switched on ("#If Mac" -> "#If 1"): the folder they are written to.
 function New-MacBin {
   $macSrc = Join-Path $out 'mac-src'
   New-Item -ItemType Directory -Force $macSrc | Out-Null
@@ -138,9 +174,7 @@ function New-MacBin {
     $code = [IO.File]::ReadAllText((Join-Path $root "scripts\vba\$m"))
     [IO.File]::WriteAllText((Join-Path $macSrc $m), $code.Replace('#If Mac Then', '#If 1 Then'), (New-Object Text.ASCIIEncoding))
   }
-  $bin = Join-Path $out 'mac-vbaProject.bin'
-  [void](New-XlVbaProject $bin $macSrc)
-  return $bin
+  return $macSrc
 }
 # The page of a file as a real browser builds it (Microsoft Edge without a window); '' when Edge is not there.
 function Get-BrowserDom([string]$File) {
@@ -318,7 +352,7 @@ try {
   # the file statements of VBA. Not covered: handing the page to the browser of the Mac (popen "open").
   $macBin = New-MacBin
   $t4 = Join-Path $out 't4-macbranch.xlsm'
-  Add-VbaToXlPackage $t2 $macBin $t4
+  Add-VbaToXlPackage $t2 $t4 $macBin
   $x = Open-MacBranch $t4
   Check 'the Mac branch compiles' ((M $x 'XlHtml_Version') -match '^\d+\.\d+\.\d+$') ((M $x 'XlHtml_Version') + ' ' + ((Get-XlDialogs) -join ' / '))
   $st = M $x 'XlHtml_Status'
@@ -648,7 +682,7 @@ try {
   Say '== the page linked with cells, the way a Mac opens it (in a browser)'
   $macBin = New-MacBin
   $t6 = Join-Path $out 't6-cells-macbranch.xlsm'
-  Add-VbaToXlPackage $t5 $macBin $t6
+  Add-VbaToXlPackage $t5 $t6 $macBin
   $x = Open-MacBranch $t6
   $ws = $x.Wb.Worksheets.Item(1)
   Check 'the Mac branch compiles (with the code for the cells)' ((M $x 'XlHtml_Version') -match '^\d+\.\d+\.\d+$') ((M $x 'XlHtml_Version') + ' ' + ((Get-XlDialogs) -join ' / '))
@@ -851,6 +885,20 @@ try {
   Check 'the builder of Windows makes the workbook to compare with' ($r.Code -eq 0 -and (Test-Path -LiteralPath $tW)) $r.Text
   $o = & $py (Join-Path $root 'scripts\portable_xlsm.py') (Join-Path $ex 'live-cells\index.html') --workbook $bookP --cell E2 --width 560 --canvas 820x600 --out $tP --lang en
   Check 'the builder in Python makes its workbook from the same files, without Excel' ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $tP)) ($o -join "`n")
+  # the macro project, before any Excel has touched the file of the builder in Python: Windows itself reads
+  # the container, and the code in it is the code of scripts\vba
+  $vP = Get-VbaStreams $tP
+  $diff = @()
+  foreach ($k in 'VBA/ThisWorkbook', 'VBA/Sheet1', 'VBA/Sheet2', 'VBA/dir', 'PROJECT', 'PROJECTwm') { if (-not $vP.ContainsKey($k)) { $diff += "missing $k" } }
+  foreach ($m in 'modXlHtml.bas', 'modXlWv2.bas', 'clsXlEvents.cls') {
+    $k = 'VBA/' + [IO.Path]::GetFileNameWithoutExtension($m)
+    if (-not $vP.ContainsKey($k)) { $diff += "missing $k"; continue }
+    $a = [Text.Encoding]::ASCII.GetString($vP[$k])
+    $b = ([IO.File]::ReadAllText((Join-Path $root "scripts\vba\$m")) -replace "`r`n", "`n") -replace "`n", "`r`n"
+    if (-not $a.EndsWith($b)) { $diff += "other code in $k" }
+  }
+  Check 'its macro project is read by Windows itself and holds the code of scripts\vba' ($diff.Count -eq 0) ($diff -join '; ')
+  Check 'both name the modules of the workbook and the sheets in plain letters (Excel for Mac reads no others)' (-not (Test-PlainModules $tW 2) -and -not (Test-PlainModules $tP 2)) ("win: " + (Test-PlainModules $tW 2) + " | py: " + (Test-PlainModules $tP 2))
   # what the page shows: every element linked with a cell, and the rows of the table
   $digest = 'Array.from(document.querySelectorAll("[data-xl]")).map(function(e){return e.getAttribute("data-xl")+"="+(e.value||e.textContent)}).join(";")+"|rows="+document.querySelectorAll("#tbl tbody tr").length'
   $got = @{}; $boxes = @{}
@@ -898,12 +946,15 @@ try {
   Check 'and at the same place of the window' ($boxes['py'] -and $boxes['py'] -eq $boxes['win']) ("py=" + $boxes['py'] + " win=" + $boxes['win'])
   # saved by Excel (the macro project is now compiled, the picture renewed): once more
   $x = Open-Live $tP
-  Check 'after Excel saved it: opens and runs again' ((Wait-State $x 1) -eq 'LIVE')
+  $st = Wait-State $x 1
+  Check 'after Excel saved it: opens and runs again' ($st -eq 'LIVE') ($st + ' | ' + (M $x 'XlHtml_Status'))
   Check 'and kept what was set (the cells and the page)' (Wait-For { (Ev $x 'document.querySelector("input[data-xl]").value') -match '13500' }) (Ev $x 'document.querySelector("input[data-xl]").value')
   $d = Get-XlDialogs
   Check 'still without a question of Excel' ($d.Count -eq 0) ($d -join ' / ')
   $x.Wb.Saved = $true; $x.Wb.Close($false)
   Stop-XlWatch; [void](Stop-Xl)
+  # this Excel (in any language) keeps the names: it does not add modules under names of its own
+  Check 'after Excel saved it, the modules still have their plain names' (-not (Test-PlainModules $tP 2)) (Test-PlainModules $tP 2)
   }
   }
 

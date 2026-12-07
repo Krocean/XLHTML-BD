@@ -348,6 +348,22 @@ namespace OleKit
                    "Attribute VB_Customizable = False\r\n";
         }
 
+        // The module of the workbook itself or of one sheet ("document module"). Excel makes these on its own
+        // when a project has none, and names them in the language of that Excel (the workbook of a Korean
+        // Excel: Korean letters). Excel for Mac reads such a name in another code page and stops with
+        // "Compile error: Syntax error". Written here, they keep the plain names they are given.
+        static string DocHeader(string name, string vbBase)
+        {
+            return "Attribute VB_Name = \"" + name + "\"\r\n" +
+                   "Attribute VB_Base = \"" + vbBase + "\"\r\n" +
+                   "Attribute VB_GlobalNameSpace = False\r\n" +
+                   "Attribute VB_Creatable = False\r\n" +
+                   "Attribute VB_PredeclaredId = True\r\n" +
+                   "Attribute VB_Exposed = True\r\n" +
+                   "Attribute VB_TemplateDerived = False\r\n" +
+                   "Attribute VB_Customizable = True\r\n";
+        }
+
         static byte[] FormStreamF(int widthPt, int heightPt, uint shapeCookie)
         {
             var ms = new MemoryStream();
@@ -395,13 +411,26 @@ namespace OleKit
 
         // moduleFiles: file names inside srcDir; extension decides the kind (.bas module, .cls class, .frm UserForm).
         // refs: "name|libid" strings.
-        public static string Build(string outFile, string srcDir, string[] moduleFiles, string projectName, string[] refs, int codePage, uint lcid, uint sysKind, int formWidthPt, int formHeightPt, string formCaption)
+        // docModules: "name|wb" (the workbook), "name|ws" (a worksheet), "name|cs" (a chart sheet): the code
+        // names the parts of the workbook carry (workbookPr / sheetPr codeName), plain letters only.
+        public static string Build(string outFile, string srcDir, string[] moduleFiles, string projectName, string[] refs, int codePage, uint lcid, uint sysKind, int formWidthPt, int formHeightPt, string formCaption, string[] docModules)
         {
             var log = new StringBuilder();
             var names = new List<string>();
-            var kinds = new List<int>();   // 0 std, 1 class, 2 form
+            var kinds = new List<int>();   // 0 std, 1 class, 2 form, 3 document
             var sources = new List<byte[]>();
             string formName = null;
+            foreach (string d in (docModules ?? new string[0]))
+            {
+                int ix = d.IndexOf('|');
+                string name = d.Substring(0, ix), what = d.Substring(ix + 1);
+                foreach (char c in name) if (c > 127) throw new InvalidDataException(name + ": non-ASCII module name");
+                string vbBase = what == "wb" ? "0{00020819-0000-0000-C000-000000000046}"
+                              : what == "cs" ? "0{00020821-0000-0000-C000-000000000046}"
+                              : "0{00020820-0000-0000-C000-000000000046}";
+                names.Add(name); kinds.Add(3); sources.Add(A(DocHeader(name, vbBase)));
+                log.AppendLine("document module " + name + " (" + what + ")");
+            }
             foreach (string f in moduleFiles)
             {
                 string name = Path.GetFileNameWithoutExtension(f);
@@ -455,7 +484,7 @@ namespace OleKit
                 RecU32(w, 0x001E, 0);
                 RecU16(w, 0x002C, 0xFFFF);
                 Rec(w, (ushort)(kinds[i] == 0 ? 0x0021 : 0x0022), Empty);
-                if (kinds[i] != 0) Rec(w, 0x0028, Empty);
+                if (kinds[i] == 1 || kinds[i] == 2) Rec(w, 0x0028, Empty);
                 Rec(w, 0x002B, Empty);
             }
             w.Write((ushort)0x0010); w.Write((uint)0);
@@ -471,6 +500,7 @@ namespace OleKit
             {
                 if (kinds[i] == 0) p.Append("Module=" + names[i] + "\r\n");
                 else if (kinds[i] == 1) p.Append("Class=" + names[i] + "\r\n");
+                else if (kinds[i] == 3) p.Append("Document=" + names[i] + "/&H00000000\r\n");
             }
             if (formName != null)
             {

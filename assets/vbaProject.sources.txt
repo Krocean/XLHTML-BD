@@ -1,3 +1,0 @@
-63a91dc54df9baeed74eee5bdb7aec5e9300bdef6fe80a6e9a1258e555a68f43  modXlHtml.bas
-5bcb0c06ede25436b9a7c1a3e1ffe267b025a9a03b07eed758cf518e28daf297  modXlWv2.bas
-97cc963f8645e3108c96a9e9afb682706cfee7b5cd05065c3398b8dfb972c832  clsXlEvents.cls

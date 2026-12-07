@@ -117,6 +117,19 @@ powershell -ExecutionPolicy Bypass -File scripts\html2xl.ps1 내페이지.html -
 
 셀과 이을 통합 문서가 아직 없으면 `scripts\new-book.ps1` 로 JSON 설명에서 만들 수 있습니다(형식은 [SKILL.md](SKILL.md) 의 "통합 문서 설명", 예는 `examples\live-cells\cells.json`).
 
+### Mac · Linux 에서 만들기
+
+Excel 이 없어도 됩니다. Python 3.9 이상만 있으면 되고(macOS 에 들어 있는 `python3` 로 충분), 따로 설치할 것이 없습니다.
+
+```bash
+python3 scripts/portable_xlsm.py 내페이지.html
+python3 scripts/portable_xlsm.py 내페이지.html --workbook 보고서.xlsx --cell "D2"
+```
+
+Windows 에서 만든 것과 **같은 파일**이 나옵니다. 그 파일을 Windows 로 보내면 시트 위에서 돌고, Windows 에서 만든 파일을 Mac 으로 가져와도 똑같이 열립니다. 이 제작기는 Excel 을 켜지 않고 통합 문서 파일을 직접 씁니다. Chrome 이나 Edge 가 있으면 화면에 나타나지 않게 한 번 띄워 정지 그림을 찍고(셀과 이은 페이지에는 통합 문서에 저장된 셀 값을 채워서), 없으면 임시 그림을 넣습니다. 임시 그림은 Windows Excel 에서 저장할 때 실제 화면으로 바뀝니다.
+
+Windows 제작기와 다른 점: 완성한 파일을 Excel 로 열어 확인해 주지 못하고(한 번 열어 보세요), 이미 페이지가 든 통합 문서에 페이지를 더하거나 바꾸지 못합니다(원본 `.xlsx` 로 다시 만드세요). 옵션은 `python3 scripts/portable_xlsm.py --help`.
+
 ## 셀과 연결하기
 
 스크립트 없이, 속성 하나로:

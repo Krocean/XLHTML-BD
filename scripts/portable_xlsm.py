@@ -7,7 +7,7 @@
 The result is the same kind of file html2xl.ps1 makes on Windows: the pages travel inside the workbook, run on
 the sheet in Excel on Windows and open with one click in the browser in Excel for Mac. This builder does not
 start Excel. It writes the workbook file directly (the data sheet, the picture on the sheet, the macro project
-of assets/vbaProject.bin); Excel compiles the macros when the workbook is opened. When Chrome or Edge is on
+from the sources in scripts/vba); Excel compiles the macros when the workbook is opened. When Chrome or Edge is on
 the computer the pages are loaded there once, without a window, for their picture, their background colour
 and the cells they use. Python 3.9 or later, nothing to install.
 """
@@ -880,47 +880,332 @@ class Book:
             if new != xml:
                 self.p.put(s['part'], new)
 
-    def ascii_code_name(self):
-        """The macro project of this builder is written for names in plain letters: the workbook gets the usual
-        English code name when it has none, or one in other letters (a workbook without macros loses nothing)."""
-        m = re.search(r'<(\w+:)?workbookPr\b([^>]*?)(/?)>', self.xml)
-        if not m:
-            self.xml = insert_child(self.xml, f'<{self.pre}workbookPr codeName="ThisWorkbook"/>',
-                                    {'workbookProtection', 'bookViews', 'sheets'})
-            return
-        attrs = m.group(2)
-        c = re.search(r'\scodeName\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', attrs)
-        if c and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*', c.group(1) or c.group(2) or ''):
-            return
-        if c:
-            attrs = attrs[:c.start()] + attrs[c.end():]
-        self.xml = self.xml[:m.start()] + f'<{m.group(1) or ""}workbookPr codeName="ThisWorkbook"{attrs}{m.group(3)}>' + self.xml[m.end():]
-
     def save(self):
         self.p.put(self.name, self.xml)
 
 
-def ascii_sheet_code_names(book):
-    """Sheets whose code name is in other letters get a plain one (see Book.ascii_code_name)."""
-    used = set()
+# ---- the macro project ----------------------------------------------------------------------------------------
+# A compound file (the container of older Office files) with the sources of scripts/vba, as html2xl.ps1 writes
+# it on Windows (scripts/cs/VbaKit.cs): source only, Excel compiles it when the workbook is opened.
+# It also carries the module of the workbook and of every sheet, under the code names the parts of the workbook
+# are given here, in plain letters. Without them Excel makes these modules itself and names them in its own
+# language (a Korean Excel: the workbook in Korean letters), and Excel for Mac, which reads such a name in
+# another code page, stops at the workbook with "Compile error: Syntax error".
+
+VBA_MODULES = ('modXlHtml.bas', 'modXlWv2.bas', 'clsXlEvents.cls')
+VBA_REFS = (
+    ('VBA', '*\\G{000204EF-0000-0000-C000-000000000046}#4.2#9#C:\\Program Files\\Common Files\\Microsoft Shared\\VBA\\VBA7.1\\VBE7.DLL#Visual Basic For Applications'),
+    ('Excel', '*\\G{00020813-0000-0000-C000-000000000046}#1.9#0#C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE#Microsoft Excel 16.0 Object Library'),
+    ('stdole', '*\\G{00020430-0000-0000-C000-000000000046}#2.0#0#C:\\Windows\\System32\\stdole2.tlb#OLE Automation'),
+    ('Office', '*\\G{2DF8D04C-5BFA-101B-BDE5-00AA0044DE52}#2.0#0#C:\\Program Files\\Common Files\\Microsoft Shared\\OFFICE16\\MSO.DLL#Microsoft Office 16.0 Object Library'),
+)
+VBA_DOC_BASE = {'wb': '0{00020819-0000-0000-C000-000000000046}', 'ws': '0{00020820-0000-0000-C000-000000000046}',
+                'cs': '0{00020821-0000-0000-C000-000000000046}'}
+PLAIN_NAME = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,30}')
+
+
+def ovba_compress(data):
+    """The compression of a stream of a macro project (MS-OVBA 2.4.1)."""
+    out = bytearray(b'\x01')
+    for start in range(0, len(data), 4096):
+        d = data[start:start + 4096]
+        n = len(d)
+        body = bytearray()
+        pos = 0
+        while pos < n:
+            flag_at = len(body)
+            body.append(0)
+            flags = 0
+            for bit in range(8):
+                if pos >= n:
+                    break
+                best = 0
+                at = -1
+                if pos > 0:
+                    bits = 4
+                    while (1 << bits) < pos:
+                        bits += 1
+                    longest = min((0xFFFF >> bits) + 3, n - pos)
+                    size = 3
+                    while size <= longest:
+                        k = d.rfind(d[pos:pos + size], 0, pos + size - 1)
+                        if k < 0:
+                            break
+                        at = k
+                        best = size
+                        size += 1
+                if best >= 3:
+                    token = ((pos - at - 1) << (16 - bits)) | (best - 3)
+                    body += struct.pack('<H', token)
+                    flags |= 1 << bit
+                    pos += best
+                else:
+                    body.append(d[pos])
+                    pos += 1
+            body[flag_at] = flags
+        if len(body) > 4096:
+            out += struct.pack('<H', 0x3FFF) + d.ljust(4096, b'\0')
+        else:
+            out += struct.pack('<H', 0xB000 | (len(body) - 1)) + body
+    return bytes(out)
+
+
+def ovba_decompress(data):
+    """The other way round (used to check what ovba_compress wrote)."""
+    if not data or data[0] != 1:
+        raise ValueError('not a compressed stream of a macro project')
+    out = bytearray()
+    p = 1
+    while p + 1 < len(data):
+        head = struct.unpack_from('<H', data, p)[0]
+        start = p
+        p += 2
+        end = min(len(data), start + (head & 0x0FFF) + 3)
+        if not head & 0x8000:
+            out += data[p:p + 4096]
+            p += 4096
+            continue
+        buf = bytearray()
+        while p < end:
+            flags = data[p]
+            p += 1
+            for bit in range(8):
+                if p >= end:
+                    break
+                if not flags & (1 << bit):
+                    buf.append(data[p])
+                    p += 1
+                    continue
+                token = struct.unpack_from('<H', data, p)[0]
+                p += 2
+                bits = 4
+                while (1 << bits) < len(buf):
+                    bits += 1
+                size = (token & (0xFFFF >> bits)) + 3
+                back = (token >> (16 - bits)) + 1
+                for _ in range(size):
+                    buf.append(buf[-back])
+        out += buf
+    return bytes(out)
+
+
+def ovba_encrypt(data, project_id, seed):
+    """MS-OVBA 2.4.3.2: the form of the three protection values of the PROJECT stream."""
+    key = sum(project_id.encode('ascii')) & 0xFF
+    out = [seed, seed ^ 2, seed ^ key]
+    plain_before, enc_before, enc_before2 = key, seed ^ key, seed ^ 2
+    body = bytes(0x51 + i * 7 for i in range((seed & 6) // 2)) + struct.pack('<I', len(data)) + data
+    for b in body:
+        e = b ^ ((enc_before2 + plain_before) & 0xFF)
+        out.append(e)
+        enc_before2, enc_before, plain_before = enc_before, e, b
+    return ''.join(f'{b:02X}' for b in out)
+
+
+def cfb_bytes(entries):
+    """A compound file (MS-CFB, version 3) of the entries [(path, data)], data None for a storage; a storage
+    stands before what is in it, path parts are joined with '/'."""
+    FREE, END, FATSECT, NONE = 0xFFFFFFFF, 0xFFFFFFFE, 0xFFFFFFFD, 0xFFFFFFFF
+    nodes = [{'name': 'Root Entry', 'kind': 5, 'data': None, 'kids': [], 'left': NONE, 'right': NONE, 'child': NONE, 'red': False}]
+    by_path = {'': 0}
+    for path, data in entries:
+        parent, _, name = path.rpartition('/')
+        if len(name) > 31 or parent not in by_path or path in by_path:
+            raise ValueError('compound file: bad entry ' + path)
+        by_path[path] = len(nodes)
+        nodes[by_path[parent]]['kids'].append(len(nodes))
+        nodes.append({'name': name, 'kind': 1 if data is None else 2, 'data': data, 'kids': [], 'left': NONE, 'right': NONE,
+                      'child': NONE, 'red': False})
+
+    def tree(ids, depth, deepest):
+        # the names of one storage as a search tree; the lowest, incomplete level is red (a red-black tree)
+        if not ids:
+            return NONE
+        mid = len(ids) // 2
+        me = nodes[ids[mid]]
+        me['left'] = tree(ids[:mid], depth + 1, deepest)
+        me['right'] = tree(ids[mid + 1:], depth + 1, deepest)
+        me['red'] = depth == deepest
+        return ids[mid]
+
+    for node in nodes:
+        if node['kids']:
+            # shorter names first, then by their capital letters
+            ids = sorted(node['kids'], key=lambda i: (len(nodes[i]['name'].encode('utf-16-le')), nodes[i]['name'].upper().encode('utf-16-be')))
+            count = len(ids)
+            height = count.bit_length() - 1
+            node['child'] = tree(ids, 0, height if count != (1 << (height + 1)) - 1 else -1)
+
+    mini = bytearray()
+    mini_fat = []
+    big = []
+    for node in nodes:
+        data = node['data']
+        if node['kind'] != 2:
+            continue
+        node['size'] = len(data)
+        if not data:
+            node['start'] = END
+        elif len(data) < 4096:
+            node['start'] = len(mini) // 64
+            count = -(-len(data) // 64)
+            mini_fat += [node['start'] + i + 1 for i in range(count - 1)] + [END]
+            mini += data.ljust(count * 64, b'\0')
+        else:
+            big.append(node)
+    n_dir = -(-len(nodes) // 4)
+    n_mini_fat = -(-len(mini_fat) // 128)
+    n_mini = -(-len(mini) // 512)
+    n_big = sum(-(-n['size'] // 512) for n in big)
+    n_fat = 1
+    while n_fat * 128 < n_fat + n_dir + n_mini_fat + n_mini + n_big:
+        n_fat += 1
+    if n_fat > 109:
+        raise ValueError('compound file: too large')
+    fat = [FATSECT] * n_fat
+    sectors = []
+
+    def chain(data, count):
+        first = len(fat)
+        fat.extend([first + i + 1 for i in range(count - 1)] + [END])
+        sectors.append(bytes(data).ljust(count * 512, b'\0'))
+        return first
+
+    dir_at = chain(b'', n_dir)                    # filled in below, once every start is known
+    mini_fat_at = chain(b''.join(struct.pack('<I', v) for v in mini_fat).ljust(n_mini_fat * 512, b'\xff'), n_mini_fat) if n_mini_fat else END
+    nodes[0]['start'] = chain(mini, n_mini) if n_mini else END
+    nodes[0]['size'] = len(mini)
+    for node in big:
+        node['start'] = chain(node['data'], -(-node['size'] // 512))
+    directory = bytearray()
+    for node in nodes:
+        name = node['name'].encode('utf-16-le')
+        directory += name.ljust(64, b'\0') + struct.pack('<HBB', len(name) + 2, node['kind'], 0 if node['red'] else 1)
+        directory += struct.pack('<III', node['left'], node['right'], node['child']) + bytes(16 + 4 + 8 + 8)
+        directory += struct.pack('<IQ', node.get('start', 0), node.get('size', 0))
+    while len(directory) % 512:
+        directory += bytes(64) + struct.pack('<HBB', 0, 0, 0) + struct.pack('<III', NONE, NONE, NONE) + bytes(16 + 4 + 8 + 8 + 4 + 8)
+    sectors[0] = bytes(directory)
+    head = bytes.fromhex('D0CF11E0A1B11AE1') + bytes(16) + struct.pack('<HHHHH', 0x3E, 3, 0xFFFE, 9, 6) + bytes(6)
+    head += struct.pack('<IIIIIIIII', 0, n_fat, dir_at, 0, 4096, mini_fat_at, n_mini_fat, END, 0)
+    head += b''.join(struct.pack('<I', i) for i in range(n_fat)) + b'\xff' * (4 * (109 - n_fat))
+    fat += [FREE] * (n_fat * 128 - len(fat))
+    return head + b''.join(struct.pack('<I', v) for v in fat) + b''.join(sectors)
+
+
+def vba_project(docs, source_dir=None):
+    """The macro project for a workbook whose parts have the code names of docs: [(name, 'wb' | 'ws' | 'cs')]."""
+    source_dir = Path(source_dir) if source_dir else HOME / 'scripts' / 'vba'
+    modules = []                                   # (name, kind, source): kind 0 module, 1 class, 3 workbook or sheet
+    for name, what in docs:
+        if not PLAIN_NAME.fullmatch(name):
+            raise ValueError('module name not in plain letters: ' + name)
+        modules.append((name, 3, f'Attribute VB_Name = "{name}"\r\nAttribute VB_Base = "{VBA_DOC_BASE[what]}"\r\n'
+                        'Attribute VB_GlobalNameSpace = False\r\nAttribute VB_Creatable = False\r\n'
+                        'Attribute VB_PredeclaredId = True\r\nAttribute VB_Exposed = True\r\n'
+                        'Attribute VB_TemplateDerived = False\r\nAttribute VB_Customizable = True\r\n'))
+    for file in VBA_MODULES:
+        path = source_dir / file
+        if not path.is_file():
+            raise UserError(T('pyNoVba', str(path)))
+        code = path.read_bytes().decode('ascii').replace('\r\n', '\n').replace('\n', '\r\n')
+        name = path.stem
+        if path.suffix == '.bas':
+            modules.append((name, 0, f'Attribute VB_Name = "{name}"\r\n' + code))
+        else:
+            modules.append((name, 1, f'Attribute VB_Name = "{name}"\r\nAttribute VB_Base = "0{{FCFB3D2A-A0FA-1068-A738-08002B3371B5}}"\r\n'
+                            'Attribute VB_GlobalNameSpace = False\r\nAttribute VB_Creatable = False\r\n'
+                            'Attribute VB_PredeclaredId = False\r\nAttribute VB_Exposed = False\r\n'
+                            'Attribute VB_TemplateDerived = False\r\nAttribute VB_Customizable = False\r\n' + code))
+
+    def rec(kind, data=b''):
+        return struct.pack('<HI', kind, len(data)) + data
+
+    def wide(s):
+        return s.encode('utf-16-le')
+
+    d = rec(0x01, struct.pack('<I', 3)) + rec(0x02, struct.pack('<I', 0x0409)) + rec(0x14, struct.pack('<I', 0x0409))
+    d += rec(0x03, struct.pack('<H', 1252)) + rec(0x04, b'VBAProject') + rec(0x05) + rec(0x40) + rec(0x06) + rec(0x3D)
+    d += rec(0x07, struct.pack('<I', 0)) + rec(0x08, struct.pack('<I', 0))
+    d += struct.pack('<HIIH', 0x09, 4, 0x6532A1B4, 0x0C) + rec(0x0C) + rec(0x3C)
+    for name, lib in VBA_REFS:
+        n, l = name.encode('ascii'), lib.encode('ascii')
+        d += rec(0x16, n) + rec(0x3E, wide(name)) + struct.pack('<HII', 0x0D, 4 + len(l) + 6, len(l)) + l + struct.pack('<IH', 0, 0)
+    d += rec(0x0F, struct.pack('<H', len(modules))) + rec(0x13, struct.pack('<H', 0xFFFF))
+    for name, kind, _source in modules:
+        n = name.encode('ascii')
+        d += rec(0x19, n) + rec(0x47, wide(name)) + rec(0x1A, n) + rec(0x32, wide(name)) + rec(0x1C) + rec(0x48)
+        d += rec(0x31, struct.pack('<I', 0)) + rec(0x1E, struct.pack('<I', 0)) + rec(0x2C, struct.pack('<H', 0xFFFF))
+        d += rec(0x21 if kind == 0 else 0x22) + (rec(0x28) if kind == 1 else b'') + rec(0x2B)
+    d += struct.pack('<HI', 0x10, 0)
+
+    project_id = '{' + str(uuid.uuid4()).upper() + '}'
+    p = f'ID="{project_id}"\r\n'
+    for name, kind, _source in modules:
+        p += {0: f'Module={name}\r\n', 1: f'Class={name}\r\n', 3: f'Document={name}/&H00000000\r\n'}[kind]
+    p += 'Name="VBAProject"\r\nHelpContextID="0"\r\nVersionCompatible32="393222000"\r\n'
+    p += f'CMG="{ovba_encrypt(bytes(4), project_id, 0x3A)}"\r\nDPB="{ovba_encrypt(bytes(1), project_id, 0x74)}"\r\n'
+    p += f'GC="{ovba_encrypt(bytes([0xFF]), project_id, 0xAE)}"\r\n'
+    p += '\r\n[Host Extender Info]\r\n&H00000001={3832D640-CF90-11CF-8E43-00A0C911005A};VBE;&H00000000\r\n\r\n[Workspace]\r\n'
+    p += ''.join(f'{name}=0, 0, 0, 0, C\r\n' for name, _kind, _source in modules)
+    names = b''.join(name.encode('ascii') + b'\0' + wide(name) + b'\0\0' for name, _kind, _source in modules) + b'\0\0'
+
+    entries = [('VBA', None), ('VBA/dir', ovba_compress(d)), ('VBA/_VBA_PROJECT', bytes([0xCC, 0x61, 0xFF, 0xFF, 0, 0, 0]))]
+    for name, _kind, source in modules:
+        raw = source.encode('ascii')
+        packed = ovba_compress(raw)
+        if ovba_decompress(packed) != raw:
+            raise ValueError('macro project: the source of ' + name + ' does not come back as it went in')
+        entries.append(('VBA/' + name, packed))
+    entries += [('PROJECT', p.encode('ascii')), ('PROJECTwm', names)]
+    return cfb_bytes(entries)
+
+
+def code_names(book):
+    """Gives the workbook and every sheet a code name in plain letters (one it has in plain letters stays) and
+    returns them for vba_project. A workbook without macros loses nothing: nothing refers to these names."""
+    def with_name(xml, tag, name, before):
+        m = re.search(r'<((?:\w+:)?)' + tag + r'\b([^>]*?)(/?)>', xml)
+        if m:
+            attrs = re.sub(r'\scodeName\s*=\s*(?:"[^"]*"|\'[^\']*\')', '', m.group(2))
+            return xml[:m.start()] + f'<{m.group(1)}{tag} codeName="{name}"{attrs}{m.group(3)}>' + xml[m.end():]
+        root = re.search(r'<((?:\w+:)?)(?:workbook|worksheet|chartsheet)\b[^>]*>', xml)
+        at = root.end()
+        if before:
+            nxt = re.search(r'<(?:\w+:)?(?:' + '|'.join(before) + r')\b', xml[at:])
+            if nxt:
+                at += nxt.start()
+        return xml[:at] + f'<{root.group(1)}{tag} codeName="{name}"/>' + xml[at:]
+
+    book.xml = with_name(book.xml, 'workbookPr', 'ThisWorkbook', ('workbookProtection', 'bookViews', 'sheets'))
+    docs = [('ThisWorkbook', 'wb')]
+    used = {'thisworkbook'}
+    found = []
     for s in book.sheets:
-        if s['part'] in book.p.parts:
-            m = re.search(r'<(?:\w+:)?sheetPr\b[^>]*?\scodeName\s*=\s*["\']([^"\']*)["\']', book.p.text(s['part']))
-            if m:
-                used.add(m.group(1).lower())
-    n = 0
-    for s in book.sheets:
-        if s['part'] not in book.p.parts:
+        what = 'ws' if s['kind'] == REL_SHEET else ('cs' if s['kind'].endswith('/chartsheet') else '')
+        if not what or s['part'] not in book.p.parts:
             continue
         xml = book.p.text(s['part'])
-        m = re.search(r'(<(?:\w+:)?sheetPr\b[^>]*?\scodeName\s*=\s*["\'])([^"\']*)(["\'])', xml)
-        if m and not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*', m.group(2)):
-            while True:
-                n += 1
-                if f'xlsheet{n}' not in used:
-                    break
-            used.add(f'xlsheet{n}')
-            book.p.put(s['part'], xml[:m.start()] + m.group(1) + f'XlSheet{n}' + m.group(3) + xml[m.end():])
+        m = re.search(r'<(?:\w+:)?sheetPr\b[^>]*?\scodeName\s*=\s*["\']([^"\']*)["\']', xml)
+        name = m.group(1) if m else ''
+        if not PLAIN_NAME.fullmatch(name) or name.lower() in used:
+            name = ''
+        used.add(name.lower())
+        found.append([s, xml, name, what])
+    n = 0
+    for item in found:
+        s, xml, name, what = item
+        while not name:
+            n += 1
+            name = ('Chart' if what == 'cs' else 'Sheet') + str(n)
+            if name.lower() in used:
+                name = ''
+        used.add(name.lower())
+        new = with_name(xml, 'sheetPr', name, None)
+        if new != xml:
+            book.p.put(s['part'], new)
+        docs.append((name, what))
+    return docs
 
 
 def text_style(package):
@@ -1488,9 +1773,9 @@ def build(args):
         raise UserError(T('pyHasPages'))
     if package.find('xl/vbaProject.bin') or any(kind == REL_VBA for _i, kind, _t, _e in package.rels(book.name)):
         raise UserError(T('foreignMacros'))
-    vba = HOME / 'assets' / 'vbaProject.bin'
-    if not vba.is_file():
-        raise UserError(T('pyNoVba', str(vba)))
+    for file in VBA_MODULES:
+        if not (HOME / 'scripts' / 'vba' / file).is_file():
+            raise UserError(T('pyNoVba', str(HOME / 'scripts' / 'vba' / file)))
     start = book.active_index()
     hint = '' if args.no_hint else (args.hint or T('hint'))
 
@@ -1577,12 +1862,11 @@ def build(args):
     rows += snaps
     book.add_sheet(DATA_SHEET, data_sheet_xml(rows, style), 'xl/worksheets/sheetXlHtmlData{}.xml', state='veryHidden')
     book.activate(places[0]['sheet'])
-    book.ascii_code_name()
+    docs = code_names(book)
     book.save()
-    ascii_sheet_code_names(book)
-    # the macro project
+    # the macro project, with a module for the workbook and for every sheet under those names
     vba_part = os.path.dirname(book.name) + '/vbaProject.bin'
-    package.put(vba_part, vba.read_bytes())
+    package.put(vba_part, vba_project(docs))
     package.add_type(vba_part, CT_VBA)
     package.add_rel(book.name, REL_VBA, 'vbaProject.bin')
     types = package.types()

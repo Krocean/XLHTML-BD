@@ -3,7 +3,7 @@
 > XLHTML-BD (skill name: xl-html) puts live HTML pages onto Excel worksheets. The page runs in place on the sheet and is linked both ways with the cells: change a cell and the page follows; move a slider on the page and the cell changes and Excel recalculates. The result is one .xlsm file: no server, no add-in, nothing to install for the person who opens it. It is an agent skill for Claude Code, OpenAI Codex and Gemini CLI, and also a plain command-line tool. MIT license.
 
 - Repository: https://github.com/Krocean/XLHTML-BD
-- Building needs Windows with the Excel desktop app. Verified on one PC so far: Windows 11, Excel LTSC 2024 (64-bit), Edge WebView2.
+- Building works on Windows (with the Excel desktop app) and, without Excel, on macOS and Linux (Python 3.9+). Both builders write the same kind of .xlsm, so files travel between Windows and Mac either way.
 - Sister project for PowerPoint slide shows: https://github.com/Krocean/PPHTML-BD (skill name: ppt-html)
 
 ## When to use it
@@ -39,7 +39,12 @@ Claude Code plugin:
     powershell -ExecutionPolicy Bypass -File scripts\html2xl.ps1 page.html -Workbook report.xlsx -Cell "D2"
     powershell -ExecutionPolicy Bypass -File scripts\new-book.ps1 -Spec cells.json -Out book.xlsx
 
-The build runs in a separate Excel that does not appear on screen, never changes the original workbook, and writes a new .xlsm. Exit codes: 0 done, 1 failed, 2 no arguments (the usage is shown), 3 built but a check of the result found a problem (the report says which).
+On macOS and Linux (no Excel needed, Python 3.9+, nothing to install):
+
+    python3 scripts/portable_xlsm.py page.html
+    python3 scripts/portable_xlsm.py page.html --workbook report.xlsx --cell "D2"
+
+The Windows build runs in a separate Excel that does not appear on screen, never changes the original workbook, and writes a new .xlsm. Exit codes: 0 done, 1 failed, 2 no arguments (the usage is shown), 3 built but a check of the result found a problem (the report says which). The Python builder writes the workbook file directly without starting Excel (exit codes 0, 1, 2); it cannot check the result in Excel and cannot add pages to a workbook that already holds pages.
 
 ## Linking a page with cells
 

@@ -301,7 +301,7 @@ try {
   $stage2 = Join-Path $work 'xlhtml-build.xlsm'
   $wb.SaveAs($stage1, 52)
   $wb.Close($false)
-  Add-VbaToXlPackage $stage1 $vba $stage2
+  Add-VbaToXlPackage $stage1 $stage2
 
   # ---- 4. run the pages, take their pictures
   Say (T 'step4')
