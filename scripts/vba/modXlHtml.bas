@@ -33,7 +33,7 @@ Option Explicit
 '  This code changes cells only when a page on the sheet asks for it (window.xl); never anything else.
 ' ---------------------------------------------------------------------------
 
-Public Const XH_VERSION As String = "0.1.1"
+Public Const XH_VERSION As String = "0.2.0"
 Private Const XH_SHEET As String = "xlhtml_data"
 Private Const XH_AREA As String = "htmlarea"
 Private Const XH_FIRST_ROW As Long = 3

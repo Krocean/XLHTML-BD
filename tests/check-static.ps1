@@ -499,6 +499,36 @@ foreach ($f in $books) {
 }
 Check ("workbooks carry no account name, no organization and no folder of a PC ($($books.Count))") ($bad.Count -eq 0) (($bad -join ' | ') + '   run examples\clear-info.ps1')
 
+# ---- 9b. the macro project of every workbook names its modules in plain letters. A project without the
+#          modules of the workbook and the sheets gets them from Excel, under names in the language of that
+#          Excel; Excel for Mac reads such a name wrong and stops with a compile error when the file opens.
+$bad = @(); $macroBooks = @(Get-Files '*.xlsm')
+try {
+  if (-not ('OleKit.VbaProj' -as [type])) { Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $root 'scripts\cs\VbaKit.cs'))) }
+  foreach ($f in $macroBooks) {
+    $bin = Join-Path ([IO.Path]::GetTempPath()) ('xlhtml-static-' + [Guid]::NewGuid().ToString('N') + '.bin')
+    $zip = [IO.Compression.ZipFile]::OpenRead($f.FullName)
+    try {
+      $e = $zip.GetEntry('xl/vbaProject.bin')
+      if (-not $e) { $bad += ((Rel $f.FullName) + ': no macro project'); continue }
+      $ms = New-Object IO.MemoryStream; $st = $e.Open(); $st.CopyTo($ms); $st.Dispose()
+      [IO.File]::WriteAllBytes($bin, $ms.ToArray())
+    } finally { $zip.Dispose() }
+    try {
+      $project = $null; $names = @()
+      foreach ($e in [OleKit.Cfb]::ReadAll($bin)) {
+        $names += $e.Path
+        if ($e.Path -eq 'PROJECT') { $project = $e.Data }
+      }
+      foreach ($n in $names) { foreach ($c in $n.ToCharArray()) { if ([int]$c -gt 127) { $bad += ((Rel $f.FullName) + ': a module named outside plain letters'); break } } }
+      if (-not $project) { $bad += ((Rel $f.FullName) + ': no PROJECT stream'); continue }
+      foreach ($b in $project) { if ($b -gt 127) { $bad += ((Rel $f.FullName) + ': PROJECT has letters outside ASCII'); break } }
+      if ([Text.Encoding]::ASCII.GetString($project) -notmatch '(?m)^Document=ThisWorkbook/') { $bad += ((Rel $f.FullName) + ': no module ThisWorkbook') }
+    } finally { Remove-Item -LiteralPath $bin -Force -ErrorAction SilentlyContinue }
+  }
+} catch { $bad += ('could not read: ' + $_.Exception.Message) }
+Check ("the macro modules of the workbooks have names in plain letters, for Excel for Mac ($($macroBooks.Count))") ($bad.Count -eq 0) (($bad -join ' | ') + '   build the workbook again (examples\build-examples.ps1)')
+
 [Console]::Out.WriteLine('')
 [Console]::Out.WriteLine("$($script:Count) checks, $($script:Fails) failed")
 if ($script:Fails -gt 0) { exit 1 }
