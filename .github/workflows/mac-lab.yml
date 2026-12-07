@@ -33,7 +33,7 @@ jobs:
       - name: Excel for Mac
         continue-on-error: true
         env:
-          LAB_PARTS: ${{ github.event.inputs.parts || 'c' }}
+          LAB_PARTS: ${{ github.event.inputs.parts || 'bcd' }}
         run: bash dev/mac-lab/excel.sh lab
       - uses: actions/upload-artifact@v4
         if: always()

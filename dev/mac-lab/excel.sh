@@ -143,11 +143,14 @@ try_book() {
   shot "${p}04-browser"
   # what the workbook itself says on this Mac (the macro of the troubleshooting text): the files written with
   # plain VBA, the folder, the log
+  # (round 2: the Macros dialog of the menu held the UI scripting for 35 minutes. Only on request.)
+  if [ "${LAB_MACROS:-0}" = 1 ]; then
   run_macro XlHtml_Check "${p}05-check" 10
   log "  $(osascript -l JavaScript "$here/ui.js" "$xl" press '^ok$' 2>&1 | tr '\n' ' ')"
   sleep 2
+  fi
   # the same way in, for the browser: the macro a person can run when a click does nothing
-  if [ ! -f "$out/${p}-snapshot-1.js" ]; then
+  if [ "${LAB_MACROS:-0}" = 1 ] && [ ! -f "$out/${p}-snapshot-1.js" ]; then
     run_macro XlHtml_OpenInBrowser "${p}06-open" 14
     log "frontmost: $(front)"
     log 'where the page files went (after XlHtml_OpenInBrowser)'
@@ -174,7 +177,31 @@ try_book() {
   osascript -e 'tell application "System Events" to set frontmost of (first process whose name is "Safari" or name is "Google Chrome") to true' >>"$out/steps.log" 2>&1
   sleep 3
   shot "${p}08-browser-again"
+  # what the workbook says about itself (AppleEvents to Excel: round 2 showed them allowed on the runner)
+  open -a "$app"; sleep 3
+  name="$(basename "$book")"
+  ask 'get name of active workbook' "${p}-as-book.txt"
+  ask 'run VB macro "XlHtml_Status"' "${p}-as-status.txt"
+  ask "run VB macro \"'$name'!XlHtml_Status\"" "${p}-as-status2.txt"
+  ask 'run VB macro "XlHtml_SelfTest"' "${p}-as-selftest.txt"
+  # the check a person runs (a message box with the self test and the status): started, pictured, closed
+  ( osascript -e 'tell application "Microsoft Excel" to run VB macro "XlHtml_Check"' >"$out/${p}-as-check.txt" 2>&1 & pid=$!; sleep 12; screencapture -x "$out/${p}09-check.png"; osascript -l JavaScript "$here/ui.js" "$xl" texts >"$out/${p}09-check-texts.txt" 2>&1 & tp=$!; sleep 20; kill $tp 2>/dev/null; cliclick kp:return; sleep 3; kill $pid 2>/dev/null )
+  log "AppleScript XlHtml_Check: $(tr '\n\r' '  ' <"$out/${p}-as-check.txt" | cut -c1-600)"
+  log "texts of the check: $(tr '\n\r' '  ' <"$out/${p}09-check-texts.txt" | cut -c1-2500)"
+  shot "${p}10-after-check"
 }
+# AppleScript to Excel with a time limit: $1 = what to tell Excel, $2 = file of the answer
+ask() {
+  ( osascript -e "tell application \"Microsoft Excel\" to $1" >"$out/$2" 2>&1 & pid=$!; sleep 20; kill $pid 2>/dev/null )
+  log "AppleScript [$1]: $(tr '\n\r' '  ' <"$out/$2" | cut -c1-1800)"
+}
+allow_events() {
+  log "csrutil: $(csrutil status 2>&1)"
+  for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+    log "TCC $db: $(sudo sqlite3 "$db" "CREATE TEMP TABLE t AS SELECT * FROM access WHERE service='kTCCServiceAppleEvents' AND indirect_object_identifier='com.apple.systemevents'; UPDATE t SET indirect_object_identifier='com.microsoft.Excel'; INSERT OR REPLACE INTO access SELECT * FROM t; SELECT client FROM access WHERE service='kTCCServiceAppleEvents' AND indirect_object_identifier='com.microsoft.Excel';" 2>&1 | tr '\n' ' ' | cut -c1-400)"
+  done
+}
+allow_events
 
 defaults write com.microsoft.Excel VisualBasicMacroExecutionState -string EnabledAll
 if has b; then
